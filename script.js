@@ -74,39 +74,45 @@ function pollStatus(jobId, problemId, language) {
             statusBadge.className = `status-badge status-${result.verdict}`;
             statusBadge.textContent = result.verdict;
 
+            // Update Time Metric
             let timeDisplay = "-- ms";
             if (result.time_ms !== null && result.time_ms !== undefined) {
                 timeDisplay = `${result.time_ms} ms`;
                 metricTime.textContent = timeDisplay;
             }
 
-            let memDisplay = 'Within Limits';
-            if (result.verdict === 'MemoryLimitExceeded') {
-                memDisplay = 'Exceeded';
-                metricMemory.textContent = memDisplay;
-            } else if (result.verdict === 'TimeLimitExceeded') {
-                memDisplay = 'Timeout';
+            // Update Precise Memory Metric
+            let memDisplay = "-- KB";
+            if (result.memory_kb !== null && result.memory_kb !== undefined && result.memory_kb > 0) {
+                memDisplay = `${(result.memory_kb / 1024).toFixed(2)} MB`; 
                 metricMemory.textContent = memDisplay;
             } else if (result.verdict === 'CompileError') {
                 memDisplay = '-';
                 metricMemory.textContent = memDisplay;
             }
 
+            // Update Logs & Failure Message
             if (result.verdict !== 'Pending' && result.verdict !== 'Running') {
                 clearInterval(interval);
                 submitBtn.disabled = false;
                 submitBtn.textContent = "Run Evaluation";
 
-                resultOutput.textContent = result.message || "Execution completed successfully with no errors.";
+                if (result.verdict === 'Accepted') {
+                    resultOutput.textContent = "All test cases passed successfully!";
+                } else if (result.failed_test) {
+                    resultOutput.textContent = `❌ Failed on Test Case #${result.failed_test}\n\nDetails: ${result.message || ''}`;
+                } else {
+                    resultOutput.textContent = result.message || "Execution failed.";
+                }
 
                 // Compile data for the new table format
                 saveAttempt({
-                    id: jobId.substring(0, 8), // Short UUID
+                    id: jobId.substring(0, 8),
                     timestamp: new Date().toLocaleTimeString([], {hour: '2-digit', minute:'2-digit', second:'2-digit'}),
-                    who: "Anonymous",          // Placeholder for username
+                    who: "Anonymous",
                     problem: problemId,
                     lang: language,
-                    verdict: result.verdict,
+                    verdict: result.verdict === 'Accepted' ? 'Accepted' : (result.failed_test ? `${result.verdict} (Test ${result.failed_test})` : result.verdict),
                     time: timeDisplay,
                     memory: memDisplay
                 });

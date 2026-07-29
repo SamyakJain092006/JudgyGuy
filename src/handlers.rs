@@ -16,11 +16,13 @@ pub async fn submit_code(
     let job_id = Uuid::new_v4();
     
     // Create the initial pending result
+   // Create the initial pending result
     let initial_result = SubmissionResult {
         id: job_id,
         verdict: Verdict::Pending,
         time_ms: None,
         memory_kb: None,
+        failed_test: None, // ADD THIS
         message: None,
     };
 
