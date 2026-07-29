@@ -3,6 +3,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use tokio::fs;
 use tokio::process::Command;
+use tokio::io::AsyncReadExt; // NEW: Required to cap the pipe streams
 use nix::sys::resource::{setrlimit, Resource, rlim_t};
 
 use crate::models::Verdict;
@@ -149,21 +150,44 @@ pub async fn process_job(job: Job, state: Arc<AppState>) {
 
            // DYNAMIC PER-PROBLEM TIME LIMIT (WITH APPORT BUFFER)
             // We add 2500ms so Tokio doesn't kill the process while the Linux crash reporter is analyzing it
+            // NEW: Take ownership of the pipes so we can read them manually
+            let mut stdout = child.stdout.take().unwrap();
+            let mut stderr = child.stderr.take().unwrap();
+
+            // NEW: Spawn a task to read exactly 64KB (65536 bytes) of stdout and stop
+            let stdout_task = tokio::spawn(async move {
+                let mut buf = Vec::new();
+                let _ = stdout.take(64 * 1024).read_to_end(&mut buf).await;
+                buf
+            });
+
+            // NEW: Spawn a task to read exactly 64KB of stderr and stop
+            let stderr_task = tokio::spawn(async move {
+                let mut buf = Vec::new();
+                let _ = stderr.take(64 * 1024).read_to_end(&mut buf).await;
+                buf
+            });
+
+            // DYNAMIC PER-PROBLEM TIME LIMIT
             let run_result = tokio::time::timeout(
                 std::time::Duration::from_millis(time_limit + 2500),
-                child.wait_with_output(),
+                child.wait(), // CHANGED: We use wait() now instead of wait_with_output()
             ).await;
 
             let elapsed_ms = start_time.elapsed().as_millis() as u64;
             let sampled_mem_kb = mem_sampler.await.unwrap_or(0);
+            
+            // NEW: Retrieve our capped strings
+            let stdout_bytes = stdout_task.await.unwrap_or_default();
+            let stderr_bytes = stderr_task.await.unwrap_or_default();
 
             // Re-adjust elapsed time so it doesn't include the Apport delay on the frontend UI
             let final_time = if elapsed_ms > time_limit { time_limit } else { elapsed_ms };
 
             match run_result {
-                Ok(Ok(output)) => {
-                    if output.status.success() {
-                        let program_output = String::from_utf8_lossy(&output.stdout).trim().to_string();
+                Ok(Ok(exit_status)) => { // CHANGED: This is now an ExitStatus, not an Output
+                    if exit_status.success() {
+                        let program_output = String::from_utf8_lossy(&stdout_bytes).trim().to_string();
                         if program_output == tc.expected {
                             (index, Verdict::Accepted, None, final_time, sampled_mem_kb)
                         } else {
@@ -173,20 +197,14 @@ pub async fn process_job(job: Job, state: Arc<AppState>) {
                     } else {
                         let mut verdict = Verdict::RuntimeError;
                         
-                        if let Some(signal) = output.status.signal() {
+                        if let Some(signal) = exit_status.signal() {
                             match signal {
-                                24 => verdict = Verdict::TimeLimitExceeded, // SIGXCPU (Soft CPU limit)
-                                6 => verdict = Verdict::MemoryLimitExceeded,  // SIGABRT (C++ bad_alloc)
+                                24 => verdict = Verdict::TimeLimitExceeded, // SIGXCPU 
+                                6 => verdict = Verdict::MemoryLimitExceeded,  // bad_alloc
                                 9 | 11 => { 
-                                    // Signal 9 (SIGKILL) is sent by BOTH the CPU hard limit AND the OOM killer.
-                                    // Signal 11 (SIGSEGV) is sent for segfaults, but can happen during failed allocations.
-                                    
-                                    // 1. Did memory spike right before death? -> MLE
                                     if sampled_mem_kb >= (problem.memory_limit_mb * 1024).saturating_sub(2048) {
                                         verdict = Verdict::MemoryLimitExceeded;
-                                    } 
-                                    // 2. Was it a SIGKILL and it ran out of time? -> TLE
-                                    else if signal == 9 && elapsed_ms >= time_limit {
+                                    } else if signal == 9 && elapsed_ms >= time_limit {
                                         verdict = Verdict::TimeLimitExceeded;
                                     }
                                 }
@@ -194,8 +212,8 @@ pub async fn process_job(job: Job, state: Arc<AppState>) {
                             }
                         }
 
-                        let stderr = String::from_utf8_lossy(&output.stderr).to_string();
-                        (index, verdict, Some(stderr), final_time, sampled_mem_kb)
+                        let stderr_str = String::from_utf8_lossy(&stderr_bytes).to_string();
+                        (index, verdict, Some(stderr_str), final_time, sampled_mem_kb)
                     }
                 }
                 Ok(Err(e)) => (index, Verdict::InternalError, Some(e.to_string()), final_time, sampled_mem_kb),
