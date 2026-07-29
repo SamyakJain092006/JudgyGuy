@@ -72,7 +72,9 @@ pub async fn process_job(job: Job, state: Arc<AppState>) {
 
     for (index, tc) in problem.test_cases.into_iter().enumerate() {
         let jail_dir = workspace.clone();
+        let state_clone = Arc::clone(&state);
         let handle = tokio::spawn(async move {
+            let _permit = state_clone.execution_semaphore.acquire().await.unwrap();
             let start_time = std::time::Instant::now();
 
             // NEW: Instead of running the executable directly, we use the chroot warden

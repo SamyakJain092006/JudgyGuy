@@ -9,7 +9,7 @@ use axum::{
 };
 use std::collections::HashMap;
 use std::sync::Arc;
-use tokio::sync::{mpsc, RwLock};
+use tokio::sync::{mpsc, RwLock, Semaphore};
 use tracing::info;
 use tower_http::cors::CorsLayer;
 use crate::models::{Problem, TestCase};
@@ -56,6 +56,7 @@ async fn main() {
         results: RwLock::new(HashMap::new()),
         job_queue: tx,
         problems: RwLock::new(initial_problems),
+        execution_semaphore: Arc::new(Semaphore::new(4)),
     });
 
     let state_for_worker = shared_state.clone();
