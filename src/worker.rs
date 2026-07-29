@@ -33,6 +33,7 @@ pub async fn process_job(job: Job, state: Arc<AppState>) {
     let compile_result = Command::new("g++")
         .arg("-O2")
         .arg("-std=c++17")
+        .arg("-static") // NEW: Embeds all shared libraries into the executable
         .arg(&source_path)
         .arg("-o")
         .arg(&executable_path)
@@ -70,28 +71,36 @@ pub async fn process_job(job: Job, state: Arc<AppState>) {
     let mem_limit_bytes = problem.memory_limit_mb * 1024 * 1024;
 
     for (index, tc) in problem.test_cases.into_iter().enumerate() {
-        let exe_path = executable_path.clone();
-        
+        let jail_dir = workspace.clone();
         let handle = tokio::spawn(async move {
             let start_time = std::time::Instant::now();
 
-            let mut cmd = Command::new(&exe_path);
+            // NEW: Instead of running the executable directly, we use the chroot warden
+            let mut cmd = Command::new("chroot");
+            
+            // 1. Strip privileges: Run as the unprivileged 'nobody' user
+            cmd.arg("--userspec=nobody:nogroup"); 
+            
+            // 2. Set the jail: Make the workspace act as the root '/' directory
+            cmd.arg(&jail_dir);
+            
+            // 3. The target: Because the workspace is now '/', the path is just '/solution'
+            cmd.arg("/solution"); 
         
-        // NEW: Instantly assassinate the C++ process if the Tokio timeout triggers
-        cmd.kill_on_drop(true); 
-        
-        cmd.stdin(std::process::Stdio::piped())
-           .stdout(std::process::Stdio::piped())
-           .stderr(std::process::Stdio::piped());
+            // Instantly assassinate the chroot process if the Tokio timeout triggers
+            cmd.kill_on_drop(true); 
+            
+            cmd.stdin(std::process::Stdio::piped())
+               .stdout(std::process::Stdio::piped())
+               .stderr(std::process::Stdio::piped());
 
-        unsafe {
+            unsafe {
                 cmd.pre_exec(move || {
                     let _ = setrlimit(Resource::RLIMIT_AS, mem_limit_bytes, mem_limit_bytes);
                     let _ = setrlimit(Resource::RLIMIT_FSIZE, 0, 0);
                     let _ = setrlimit(Resource::RLIMIT_CORE, 0, 0);
                     
-                    // NEW: Enforce CPU time strictly via the kernel
-                    let cpu_secs = (time_limit / 1000) + 1; // Round up to nearest second
+                    let cpu_secs = (time_limit / 1000) + 1;
                     let _ = setrlimit(Resource::RLIMIT_CPU, cpu_secs, cpu_secs);
 
                     prctl(4, 0, 0, 0, 0); 
