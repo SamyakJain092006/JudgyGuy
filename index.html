@@ -5,6 +5,32 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>JudgyGuy - Advanced Online Judge</title>
     <link rel="stylesheet" href="style.css">
+    <script type="module">
+    import { initializeApp } from "https://www.gstatic.com/firebasejs/10.8.1/firebase-app.js";
+    import { getAuth, createUserWithEmailAndPassword, signInWithEmailAndPassword, signOut, onAuthStateChanged } 
+    from "https://www.gstatic.com/firebasejs/10.8.1/firebase-auth.js";
+
+    // ⚠️ PASTE YOUR FIREBASE CONFIG OBJECT HERE:
+    const firebaseConfig = {
+  apiKey: "AIzaSyA-84pxQgSx6Q9pVOt5bLSHhn4Qa9XUyI8",
+  authDomain: "judgyguy.firebaseapp.com",
+  projectId: "judgyguy",
+  storageBucket: "judgyguy.firebasestorage.app",
+  messagingSenderId: "447480581342",
+  appId: "1:447480581342:web:6a27d70762ca24426ec64f",
+  measurementId: "G-69CY0FC0M1"
+};
+
+    const app = initializeApp(firebaseConfig);
+    const auth = getAuth(app);
+    
+    // Attach to window so our script.js can easily use them
+    window.firebaseAuth = auth;
+    window.fbCreateUser = createUserWithEmailAndPassword;
+    window.fbSignIn = signInWithEmailAndPassword;
+    window.fbSignOut = signOut;
+    window.fbOnAuthStateChanged = onAuthStateChanged;
+</script>
 </head>
 <body>
 
@@ -13,7 +39,18 @@
         <h1>JudgyGuy OJ</h1>
         <p>Secure Sandbox & High-Performance Evaluation Environment</p>
     </header>
-
+<div class="auth-bar card">
+    <div id="loggedOutView">
+        <input type="email" id="authEmail" placeholder="Email" style="width: 180px; display: inline-block;">
+        <input type="password" id="authPassword" placeholder="Password" style="width: 180px; display: inline-block;">
+        <button onclick="handleLogin()" style="width: auto;">Login</button>
+        <button onclick="handleRegister()" style="width: auto; background-color: #475569;">Register</button>
+    </div>
+    <div id="loggedInView" style="display: none;">
+        <span>Welcome back, <strong id="userDisplayName"></strong>!</span>
+        <button onclick="handleLogout()" style="width: auto; background-color: #dc2626; margin-left: 1rem;">Logout</button>
+    </div>
+</div>
     <div class="grid-layout">
         <!-- Left Column: Editor & Submission Form -->
         <div>

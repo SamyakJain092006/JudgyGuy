@@ -6,6 +6,7 @@ pub struct SubmissionRequest {
     pub language: String,
     pub source_code: String,
     pub problem_id: String,
+    pub user_name: Option<String>, // Added to accept the extracted Firebase user
 }
 
 #[derive(Debug, Serialize, Clone)]
@@ -26,7 +27,8 @@ pub struct SubmissionResult {
     pub id: Uuid,
     pub verdict: Verdict,
     pub time_ms: Option<u64>,
-    pub memory_kb: Option<u64>,        // Tracks actual memory used
-    pub failed_test: Option<usize>,    // Tracks which test case failed (1-indexed)
+    pub memory_kb: Option<u64>,
+    pub failed_test: Option<usize>,
     pub message: Option<String>,
+    pub user_name: String, // Added to return the user to the frontend history table
 }

@@ -1,9 +1,60 @@
 const API_BASE = "http://localhost:3000";
 
-// Load history from localStorage on startup
 window.onload = function() {
     renderHistory();
+    
+    // Firebase Auth State Listener
+    setTimeout(() => {
+        if(window.firebaseAuth && window.fbOnAuthStateChanged) {
+            window.fbOnAuthStateChanged(window.firebaseAuth, (user) => {
+                if (user) {
+                    document.getElementById('loggedOutView').style.display = 'none';
+                    document.getElementById('loggedInView').style.display = 'block';
+                    // Use the part before the @ in the email as the display name
+                    document.getElementById('userDisplayName').textContent = user.email.split('@')[0];
+                } else {
+                    document.getElementById('loggedOutView').style.display = 'block';
+                    document.getElementById('loggedInView').style.display = 'none';
+                }
+            });
+        } else {
+            console.warn("Firebase SDK not loaded yet.");
+        }
+    }, 500); 
 };
+
+async function handleRegister() {
+    const email = document.getElementById('authEmail').value;
+    const password = document.getElementById('authPassword').value;
+    if (!email || !password) return alert("Please fill in both email and password.");
+
+    try {
+        await window.fbCreateUser(window.firebaseAuth, email, password);
+        alert("Registered and logged in successfully!");
+    } catch (e) {
+        alert(`Registration Error: ${e.message}`);
+    }
+}
+
+async function handleLogin() {
+    const email = document.getElementById('authEmail').value;
+    const password = document.getElementById('authPassword').value;
+    if (!email || !password) return alert("Please fill in both email and password.");
+
+    try {
+        await window.fbSignIn(window.firebaseAuth, email, password);
+    } catch (e) {
+        alert(`Login Error: ${e.message}`);
+    }
+}
+
+async function handleLogout() {
+    try {
+        await window.fbSignOut(window.firebaseAuth);
+    } catch (e) {
+        alert(`Logout Error: ${e.message}`);
+    }
+}
 
 function handleFileUpload(event) {
     const file = event.target.files[0];
@@ -31,23 +82,34 @@ async function submitCode() {
     resultOutput.textContent = "Sending code to backend queue...";
     statusBadge.style.display = 'none';
     metricTime.textContent = "-- ms";
-    metricMemory.textContent = "Normal";
+    metricMemory.textContent = "-- MB";
+
+    // 1. Fetch Firebase Auth Token dynamically
+    let token = null;
+    let currentUser = "Anonymous";
+    
+    if (window.firebaseAuth && window.firebaseAuth.currentUser) {
+        token = await window.firebaseAuth.currentUser.getIdToken();
+        currentUser = window.firebaseAuth.currentUser.email.split('@')[0];
+    }
+
+    // 2. Attach token to headers
+    const headers = { 'Content-Type': 'application/json' };
+    if (token) {
+        headers['Authorization'] = `Bearer ${token}`;
+    }
 
     try {
         const response = await fetch(`${API_BASE}/submit`, {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
+            headers: headers,
             body: JSON.stringify({ problem_id: problemId, language: language, source_code: sourceCode })
         });
 
-        if (!response.ok) {
-            throw new Error(`Server error: ${response.status}`);
-        }
+        if (!response.ok) throw new Error(`Server error: ${response.status}`);
 
         const data = await response.json();
-        
-        // Pass language down to pollStatus
-        pollStatus(data.id, problemId, language);
+        pollStatus(data.id, problemId, language, currentUser);
 
     } catch (error) {
         resultOutput.textContent = `Connection Error: ${error.message}\nEnsure the Rust server is running.`;
@@ -56,7 +118,7 @@ async function submitCode() {
     }
 }
 
-function pollStatus(jobId, problemId, language) {
+function pollStatus(jobId, problemId, language, currentUser) {
     const statusBadge = document.getElementById('statusBadge');
     const resultOutput = document.getElementById('resultOutput');
     const metricTime = document.getElementById('metricTime');
@@ -74,24 +136,21 @@ function pollStatus(jobId, problemId, language) {
             statusBadge.className = `status-badge status-${result.verdict}`;
             statusBadge.textContent = result.verdict;
 
-            // Update Time Metric
             let timeDisplay = "-- ms";
             if (result.time_ms !== null && result.time_ms !== undefined) {
                 timeDisplay = `${result.time_ms} ms`;
                 metricTime.textContent = timeDisplay;
             }
 
-            // Update Precise Memory Metric
-            let memDisplay = "-- KB";
+            let memDisplay = "-- MB";
             if (result.memory_kb !== null && result.memory_kb !== undefined && result.memory_kb > 0) {
-                memDisplay = `${(result.memory_kb / 1024).toFixed(2)} MB`; 
+                memDisplay = `${(result.memory_kb / 1024).toFixed(2)} MB`;
                 metricMemory.textContent = memDisplay;
             } else if (result.verdict === 'CompileError') {
                 memDisplay = '-';
                 metricMemory.textContent = memDisplay;
             }
 
-            // Update Logs & Failure Message
             if (result.verdict !== 'Pending' && result.verdict !== 'Running') {
                 clearInterval(interval);
                 submitBtn.disabled = false;
@@ -105,11 +164,11 @@ function pollStatus(jobId, problemId, language) {
                     resultOutput.textContent = result.message || "Execution failed.";
                 }
 
-                // Compile data for the new table format
                 saveAttempt({
                     id: jobId.substring(0, 8),
                     timestamp: new Date().toLocaleTimeString([], {hour: '2-digit', minute:'2-digit', second:'2-digit'}),
-                    who: "Anonymous",
+                    // Prioritize the name returned by the Rust backend, fallback to the frontend's known user
+                    who: result.user_name || currentUser,
                     problem: problemId,
                     lang: language,
                     verdict: result.verdict === 'Accepted' ? 'Accepted' : (result.failed_test ? `${result.verdict} (Test ${result.failed_test})` : result.verdict),
@@ -126,7 +185,7 @@ function pollStatus(jobId, problemId, language) {
 function saveAttempt(attempt) {
     let history = JSON.parse(localStorage.getItem('judgy_history') || '[]');
     history.unshift(attempt);
-    if (history.length > 15) history.pop(); // Keep last 15 entries
+    if (history.length > 15) history.pop();
     localStorage.setItem('judgy_history', JSON.stringify(history));
     renderHistory();
 }
@@ -144,10 +203,10 @@ function renderHistory() {
         <tr>
             <td class="id-text">#${item.id || '---'}</td>
             <td>${item.timestamp || '-'}</td>
-            <td>${item.who || 'Anonymous'}</td>
+            <td><strong>${item.who || 'Anonymous'}</strong></td>
             <td>${item.problem || '-'}</td>
             <td>${item.lang || '-'}</td>
-            <td class="verdict-text verdict-${item.verdict}">${item.verdict || '-'}</td>
+            <td class="verdict-text verdict-${item.verdict.split(' ')[0]}">${item.verdict || '-'}</td>
             <td>${item.time || '-'}</td>
             <td>${item.memory || '-'}</td>
         </tr>

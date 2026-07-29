@@ -1,53 +1,81 @@
 use axum::{
     extract::{State, Path},
+    http::{StatusCode, HeaderMap},
     Json,
-    http::StatusCode,
 };
 use std::sync::Arc;
 use uuid::Uuid;
+use jsonwebtoken::{decode, DecodingKey, Validation, Algorithm};
+use serde::Deserialize;
 
 use crate::models::{SubmissionRequest, SubmissionResult, Verdict};
 use crate::state::{AppState, Job};
 
+#[derive(Debug, Deserialize)]
+pub struct FirebaseClaims {
+    pub email: Option<String>,
+}
+
+// Decodes the Firebase JWT token sent from the browser
+fn extract_user(headers: &HeaderMap) -> String {
+    if let Some(auth_header) = headers.get("authorization") {
+        if let Ok(auth_str) = auth_header.to_str() {
+            if auth_str.starts_with("Bearer ") {
+                let token = &auth_str[7..];
+                
+                // For local prototyping, we bypass Google's public key signature check 
+                // and just read the JSON payload. (In production, use a JWK fetcher).
+                let mut validation = Validation::new(Algorithm::RS256);
+                validation.insecure_disable_signature_validation();
+                validation.validate_exp = false;
+                validation.validate_aud = false;
+
+                if let Ok(token_data) = decode::<FirebaseClaims>(
+                    token,
+                    &DecodingKey::from_secret(&[]),
+                    &validation,
+                ) {
+                    if let Some(email) = token_data.claims.email {
+                        // Return the first part of the email as the username (e.g., samyak@test.com -> samyak)
+                        return email.split('@').next().unwrap_or("User").to_string();
+                    }
+                }
+            }
+        }
+    }
+    "Anonymous".to_string()
+}
+
 pub async fn submit_code(
     State(state): State<Arc<AppState>>,
-    Json(payload): Json<SubmissionRequest>,
+    headers: HeaderMap,
+    Json(mut payload): Json<SubmissionRequest>,
 ) -> Result<Json<SubmissionResult>, (StatusCode, String)> {
     let job_id = Uuid::new_v4();
-    
-    // Create the initial pending result
-   // Create the initial pending result
+    let user_name = extract_user(&headers); // Extract from Firebase Token!
+    payload.user_name = Some(user_name.clone());
+
     let initial_result = SubmissionResult {
         id: job_id,
         verdict: Verdict::Pending,
         time_ms: None,
         memory_kb: None,
-        failed_test: None, // ADD THIS
+        failed_test: None,
         message: None,
+        user_name: user_name.clone(),
     };
 
-    // Store it in our hashmap
-    {
-        let mut results = state.results.write().await;
-        results.insert(job_id, initial_result.clone());
-    }
+    let mut results = state.results.write().await;
+    results.insert(job_id, initial_result.clone());
+    drop(results);
 
-    // Push the job to the queue
-    let job = Job {
-        id: job_id,
-        request: payload,
-    };
-
-    if let Err(e) = state.job_queue.send(job).await {
-        return Err((
-            StatusCode::INTERNAL_SERVER_ERROR,
-            format!("Failed to enqueue job: {}", e),
-        ));
-    }
+    let job = Job { id: job_id, request: payload };
+    let _ = state.job_queue.send(job).await;
 
     Ok(Json(initial_result))
 }
 
+// ... (keep get_status the same)
 pub async fn get_status(
     State(state): State<Arc<AppState>>,
     Path(id): Path<Uuid>,
