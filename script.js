@@ -1,5 +1,4 @@
 const API_BASE = "http://localhost:3000";
-
 let loadedProblems = {};
 
 window.onload = function() {
@@ -11,10 +10,16 @@ window.onload = function() {
         if(window.firebaseAuth && window.fbOnAuthStateChanged) {
             window.fbOnAuthStateChanged(window.firebaseAuth, (user) => {
                 if (user) {
-                    // Display the custom username (or fallback to email)
+                    // Update username display
                     document.getElementById('userDisplayName').textContent = user.displayName || user.email.split('@')[0];
+                    
+                    // Show Admin Button specifically for you
+                    if (user.email === "samyakjain092006@gmail.com") {
+                        const adminBtn = document.getElementById('adminBtn');
+                        if (adminBtn) adminBtn.style.display = 'inline-block';
+                    }
                 } else {
-                    window.location.href = "auth.html"; // KICK UNAUTHENTICATED USERS OUT
+                    window.location.href = "auth.html"; // Kick out unauthenticated users
                 }
             });
         }
@@ -30,7 +35,43 @@ window.handleLogout = async () => {
     }
 };
 
-function handleFileUpload(event) {
+async function fetchProblems() {
+    try {
+        const res = await fetch(`${API_BASE}/problems`);
+        if (!res.ok) throw new Error("Failed to fetch");
+        const problems = await res.json();
+        
+        const select = document.getElementById('problemId');
+        select.innerHTML = '';
+        loadedProblems = {};
+
+        problems.forEach(p => {
+            loadedProblems[p.id] = p;
+            const option = document.createElement('option');
+            option.value = p.id;
+            option.textContent = p.title;
+            select.appendChild(option);
+        });
+
+        updateProblemDetails();
+    } catch (e) {
+        console.error("Failed to fetch problems:", e);
+        document.getElementById('probDesc').textContent = "Failed to connect to Rust backend. Is cargo run active?";
+    }
+}
+
+window.updateProblemDetails = function() {
+    const selectedId = document.getElementById('problemId').value;
+    const p = loadedProblems[selectedId];
+    if (!p) return;
+
+    document.getElementById('probTitle').textContent = p.title;
+    document.getElementById('probDesc').textContent = p.description;
+    document.getElementById('probTime').textContent = `${p.time_limit_ms} ms`;
+    document.getElementById('probMem').textContent = `${p.memory_limit_mb} MB`;
+};
+
+window.handleFileUpload = function(event) {
     const file = event.target.files[0];
     if (!file) return;
     const reader = new FileReader();
@@ -38,26 +79,29 @@ function handleFileUpload(event) {
         document.getElementById('sourceCode').value = e.target.result;
     };
     reader.readAsText(file);
-}
+};
 
-async function submitCode() {
+window.submitCode = async function() {
     const problemId = document.getElementById('problemId').value;
     const language = document.getElementById('language').value;
     const sourceCode = document.getElementById('sourceCode').value;
     const submitBtn = document.getElementById('submitBtn');
     const resultOutput = document.getElementById('resultOutput');
     const statusBadge = document.getElementById('statusBadge');
+    const metricTime = document.getElementById('metricTime');
+    const metricMemory = document.getElementById('metricMemory');
     
     submitBtn.disabled = true;
     submitBtn.textContent = "Evaluating...";
-    resultOutput.textContent = "Sending code to backend...";
+    resultOutput.textContent = "Sending code to backend queue...";
     statusBadge.style.display = 'none';
+    metricTime.textContent = "-- ms";
+    metricMemory.textContent = "-- MB";
 
     let token = null;
     let currentUser = "Anonymous";
     
     if (window.firebaseAuth && window.firebaseAuth.currentUser) {
-        // Force refresh the token so the backend gets the newly updated displayName immediately after registration
         token = await window.firebaseAuth.currentUser.getIdToken(true);
         currentUser = window.firebaseAuth.currentUser.displayName || window.firebaseAuth.currentUser.email.split('@')[0];
     }
@@ -77,11 +121,11 @@ async function submitCode() {
         pollStatus(data.id, problemId, language, currentUser);
 
     } catch (error) {
-        resultOutput.textContent = `Connection Error: ${error.message}`;
+        resultOutput.textContent = `Connection Error: ${error.message}\nEnsure the Rust server is running.`;
         submitBtn.disabled = false;
         submitBtn.textContent = "Run Evaluation";
     }
-}
+};
 
 function pollStatus(jobId, problemId, language, currentUser) {
     const statusBadge = document.getElementById('statusBadge');
@@ -132,7 +176,6 @@ function pollStatus(jobId, problemId, language, currentUser) {
                 saveAttempt({
                     id: jobId.substring(0, 8),
                     timestamp: new Date().toLocaleTimeString([], {hour: '2-digit', minute:'2-digit', second:'2-digit'}),
-                    // Prioritize the name returned by the Rust backend, fallback to the frontend's known user
                     who: result.user_name || currentUser,
                     problem: problemId,
                     lang: language,
@@ -176,70 +219,4 @@ function renderHistory() {
             <td>${item.memory || '-'}</td>
         </tr>
     `).join('');
-}
-
-async function fetchProblems() {
-    try {
-        const res = await fetch(`${API_BASE}/problems`);
-        const problems = await res.json();
-        
-        const select = document.getElementById('problemId');
-        select.innerHTML = '';
-        loadedProblems = {};
-
-        problems.forEach(p => {
-            loadedProblems[p.id] = p;
-            const option = document.createElement('option');
-            option.value = p.id;
-            option.textContent = p.title;
-            select.appendChild(option);
-        });
-
-        updateProblemDetails();
-    } catch (e) {
-        console.error("Failed to fetch problems:", e);
-    }
-}
-
-function updateProblemDetails() {
-    const selectedId = document.getElementById('problemId').value;
-    const p = loadedProblems[selectedId];
-    if (!p) return;
-
-    document.getElementById('probTitle').textContent = p.title;
-    document.getElementById('probDesc').textContent = p.description;
-    document.getElementById('probTime').textContent = `${p.time_limit_ms} ms`;
-    document.getElementById('probMem').textContent = `${p.memory_limit_mb} MB`;
-}
-
-async function submitNewProblem() {
-    const id = document.getElementById('newProbId').value;
-    const title = document.getElementById('newProbTitle').value;
-    const description = document.getElementById('newProbDesc').value;
-    const time_limit_ms = parseInt(document.getElementById('newProbTime').value);
-    const memory_limit_mb = parseInt(document.getElementById('newProbMem').value);
-    let test_cases = [];
-
-    try {
-        test_cases = JSON.parse(document.getElementById('newProbTestCases').value);
-    } catch (e) {
-        return alert("Invalid JSON in Test Cases field");
-    }
-
-    if (!id || !title) return alert("Fill all problem details");
-
-    try {
-        const res = await fetch(`${API_BASE}/problems`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ id, title, description, time_limit_ms, memory_limit_mb, test_cases })
-        });
-
-        if (!res.ok) throw new Error(await res.text());
-
-        alert("Problem uploaded successfully!");
-        fetchProblems(); // Refresh problem dropdown
-    } catch (e) {
-        alert(`Error uploading problem: ${e.message}`);
-    }
 }

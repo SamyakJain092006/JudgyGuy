@@ -42,7 +42,11 @@
 
     <div class="user-header card" style="display: flex; justify-content: space-between; align-items: center; padding: 1rem; margin-bottom: 1.5rem;">
         <div>Logged in as: <strong id="userDisplayName" style="color: var(--accent);">Loading...</strong></div>
-        <button onclick="handleLogout()" style="width: auto; background-color: #dc2626; padding: 0.5rem 1rem;">Logout</button>
+        <div>
+            <!-- Hidden by default, shown only to you -->
+            <a href="admin.html" id="adminBtn" style="display: none; background-color: #3b82f6; color: white; padding: 0.5rem 1rem; border-radius: 4px; text-decoration: none; margin-right: 1rem;">Admin Panel</a>
+            <button onclick="handleLogout()" style="width: auto; background-color: #dc2626; padding: 0.5rem 1rem;">Logout</button>
+        </div>
     </div>
 
     <div class="grid-layout">
@@ -121,31 +125,6 @@ int main() {
         </div>
     </div>
 
-    <!-- NEW: Admin Problem Creator Card -->
-    <div class="card" style="margin-bottom: 1.5rem;">
-        <h3>➕ Create New Problem (Admin)</h3>
-        
-        <div style="display: flex; gap: 1rem;">
-            <div class="form-group" style="flex: 1;"><label>Problem ID (Slug)</label><input type="text" id="newProbId" placeholder="e.g., problem_power"></div>
-            <div class="form-group" style="flex: 1;"><label>Title</label><input type="text" id="newProbTitle" placeholder="e.g., Power Calculation"></div>
-        </div>
-        
-        <div class="form-group"><label>Description</label><textarea id="newProbDesc" rows="2" placeholder="Given base and exponent, print the result..."></textarea></div>
-        
-        <div style="display: flex; gap: 1rem;">
-            <div class="form-group" style="flex: 1;"><label>Time Limit (ms)</label><input type="number" id="newProbTime" value="1000"></div>
-            <div class="form-group" style="flex: 1;"><label>Memory Limit (MB)</label><input type="number" id="newProbMem" value="256"></div>
-        </div>
-
-        <div class="form-group">
-            <label>Test Cases (JSON Format)</label>
-            <textarea id="newProbTestCases" rows="5" style="font-family: monospace;">[
-  { "input": "2 3\n", "expected": "8" },
-  { "input": "5 2\n", "expected": "25" }
-]</textarea>
-        </div>
-        <button onclick="submitNewProblem()" style="background-color: #16a34a;">Upload Problem</button>
-    </div>
 
     <!-- Full-Width Bottom Row: History Table -->
     <div class="card" style="overflow-x: auto;">

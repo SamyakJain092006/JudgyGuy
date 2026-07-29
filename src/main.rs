@@ -4,7 +4,7 @@ mod handlers;
 mod worker;
 
 use axum::{
-    routing::{get, post},
+    routing::{get, post,put,delete},
     Router,
 };
 use std::collections::HashMap;
@@ -70,6 +70,7 @@ async fn main() {
 
     let app = Router::new()
         .route("/problems", get(handlers::get_problems).post(handlers::create_problem))
+        .route("/problems/:id", put(handlers::update_problem).delete(handlers::delete_problem)) // ADD THIS LINE
         .route("/submit", post(handlers::submit_code))
         .route("/status/:id", get(handlers::get_status))
         .layer(CorsLayer::permissive())

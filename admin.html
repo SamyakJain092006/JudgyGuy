@@ -1,0 +1,187 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Admin Dashboard - JudgyGuy</title>
+    <link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="main-container">
+    <header style="display: flex; justify-content: space-between; align-items: center;">
+        <div>
+            <h1>Admin Dashboard</h1>
+            <p>Manage Problem Statements</p>
+        </div>
+        <a href="index.html" style="color: white; text-decoration: underline;">Back to Judge</a>
+    </header>
+
+    <div class="grid-layout">
+        <!-- Left: List of Problems -->
+        <div class="card">
+            <h3>Existing Problems</h3>
+            <ul id="problemList" style="list-style: none; padding: 0;">
+                <!-- Populated dynamically -->
+            </ul>
+        </div>
+
+        <!-- Right: Editor Form -->
+        <div class="card">
+            <h3 id="formTitle">➕ Create New Problem</h3>
+            <input type="hidden" id="editModeId" value="">
+            
+            <div style="display: flex; gap: 1rem;">
+                <div class="form-group" style="flex: 1;"><label>Problem ID (Slug)</label><input type="text" id="newProbId" placeholder="e.g., problem_power"></div>
+                <div class="form-group" style="flex: 1;"><label>Title</label><input type="text" id="newProbTitle" placeholder="e.g., Power Calculation"></div>
+            </div>
+            
+            <div class="form-group"><label>Description</label><textarea id="newProbDesc" rows="2" placeholder="Given base and exponent..."></textarea></div>
+            
+            <div style="display: flex; gap: 1rem;">
+                <div class="form-group" style="flex: 1;"><label>Time Limit (ms)</label><input type="number" id="newProbTime" value="1000"></div>
+                <div class="form-group" style="flex: 1;"><label>Memory Limit (MB)</label><input type="number" id="newProbMem" value="256"></div>
+            </div>
+
+            <div class="form-group">
+                <label>Test Cases (JSON Format)</label>
+                <textarea id="newProbTestCases" rows="8" style="font-family: monospace;">[
+  { "input": "2 3\n", "expected": "8" }
+]</textarea>
+            </div>
+            
+            <div style="display: flex; gap: 1rem;">
+                <button onclick="saveProblem()" id="saveBtn" style="background-color: #16a34a; flex: 1;">Upload Problem</button>
+                <button onclick="clearForm()" style="background-color: #475569; flex: 1;">Cancel / New</button>
+            </div>
+        </div>
+    </div>
+</div>
+
+<script type="module">
+    import { initializeApp } from "https://www.gstatic.com/firebasejs/10.8.1/firebase-app.js";
+    import { getAuth, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/10.8.1/firebase-auth.js";
+
+    // ⚠️ PASTE YOUR FIREBASE CONFIG HERE:
+    const firebaseConfig = {
+      apiKey: "AIzaSyA-84pxQgSx6Q9pVOt5bLSHhn4Qa9XUyI8",
+      authDomain: "judgyguy.firebaseapp.com",
+      projectId: "judgyguy",
+      storageBucket: "judgyguy.firebasestorage.app",
+      messagingSenderId: "447480581342",
+      appId: "1:447480581342:web:6a27d70762ca24426ec64f"
+    };
+
+    const app = initializeApp(firebaseConfig);
+    const auth = getAuth(app);
+    window.firebaseAuth = auth;
+
+    onAuthStateChanged(auth, (user) => {
+        if (!user || user.email !== "samyakjain092006@gmail.com") {
+            alert("UNAUTHORIZED: You are not the administrator.");
+            window.location.href = "index.html";
+        } else {
+            loadProblems();
+        }
+    });
+</script>
+
+<script>
+    const API_BASE = "http://localhost:3000";
+    let allProblems = {};
+
+    async function loadProblems() {
+        const res = await fetch(`${API_BASE}/problems`);
+        const problems = await res.json();
+        
+        const list = document.getElementById('problemList');
+        list.innerHTML = '';
+        allProblems = {};
+
+        problems.forEach(p => {
+            allProblems[p.id] = p;
+            const li = document.createElement('li');
+            li.style.cssText = "background: rgba(255,255,255,0.05); margin-bottom: 0.5rem; padding: 0.8rem; border-radius: 4px; display: flex; justify-content: space-between; align-items: center;";
+            li.innerHTML = `
+                <div><strong>${p.title}</strong> <small style="color: var(--text-muted);">(${p.id})</small></div>
+                <div>
+                    <button onclick="editProblem('${p.id}')" style="padding: 0.3rem 0.6rem; margin-right: 0.5rem; background-color: #3b82f6;">Edit</button>
+                    <button onclick="deleteProblem('${p.id}')" style="padding: 0.3rem 0.6rem; background-color: #dc2626;">Delete</button>
+                </div>
+            `;
+            list.appendChild(li);
+        });
+    }
+
+    function editProblem(id) {
+        const p = allProblems[id];
+        document.getElementById('editModeId').value = p.id;
+        document.getElementById('formTitle').innerHTML = `✏️ Edit Problem: ${p.title}`;
+        document.getElementById('newProbId').value = p.id;
+        document.getElementById('newProbId').disabled = true; // Cannot change ID once created
+        document.getElementById('newProbTitle').value = p.title;
+        document.getElementById('newProbDesc').value = p.description;
+        document.getElementById('newProbTime').value = p.time_limit_ms;
+        document.getElementById('newProbMem').value = p.memory_limit_mb;
+        document.getElementById('newProbTestCases').value = JSON.stringify(p.test_cases, null, 2);
+        document.getElementById('saveBtn').textContent = "Update Problem";
+    }
+
+    function clearForm() {
+        document.getElementById('editModeId').value = "";
+        document.getElementById('formTitle').innerHTML = `➕ Create New Problem`;
+        document.getElementById('newProbId').value = "";
+        document.getElementById('newProbId').disabled = false;
+        document.getElementById('newProbTitle').value = "";
+        document.getElementById('newProbDesc').value = "";
+        document.getElementById('newProbTestCases').value = "[\n  { \"input\": \"\", \"expected\": \"\" }\n]";
+        document.getElementById('saveBtn').textContent = "Upload Problem";
+    }
+
+    async function saveProblem() {
+        const token = await window.firebaseAuth.currentUser.getIdToken();
+        const editId = document.getElementById('editModeId').value;
+        const payload = {
+            id: document.getElementById('newProbId').value,
+            title: document.getElementById('newProbTitle').value,
+            description: document.getElementById('newProbDesc').value,
+            time_limit_ms: parseInt(document.getElementById('newProbTime').value),
+            memory_limit_mb: parseInt(document.getElementById('newProbMem').value),
+            test_cases: JSON.parse(document.getElementById('newProbTestCases').value)
+        };
+
+        const method = editId ? 'PUT' : 'POST';
+        const url = editId ? `${API_BASE}/problems/${editId}` : `${API_BASE}/problems`;
+
+        const res = await fetch(url, {
+            method: method,
+            headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
+            body: JSON.stringify(payload)
+        });
+
+        if (res.ok) {
+            alert(editId ? "Updated!" : "Created!");
+            clearForm();
+            loadProblems();
+        } else {
+            alert("Error: " + await res.text());
+        }
+    }
+
+    async function deleteProblem(id) {
+        if (!confirm(`Are you sure you want to delete ${id}?`)) return;
+        const token = await window.firebaseAuth.currentUser.getIdToken();
+        
+        const res = await fetch(`${API_BASE}/problems/${id}`, {
+            method: 'DELETE',
+            headers: { 'Authorization': `Bearer ${token}` }
+        });
+
+        if (res.ok) {
+            loadProblems();
+        } else {
+            alert("Error deleting: " + await res.text());
+        }
+    }
+</script>
+</body>
+</html>

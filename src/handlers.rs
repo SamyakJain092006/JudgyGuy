@@ -19,7 +19,31 @@ pub struct FirebaseClaims {
 }
 
 // Decodes the Firebase JWT token sent from the browser
+fn is_admin(headers: &HeaderMap) -> bool {
+    if let Some(auth_header) = headers.get("authorization") {
+        if let Ok(auth_str) = auth_header.to_str() {
+            if auth_str.starts_with("Bearer ") {
+                let token = &auth_str[7..];
+                let mut validation = Validation::new(Algorithm::RS256);
+                validation.insecure_disable_signature_validation();
+                validation.validate_exp = false;
+                validation.validate_aud = false;
 
+                if let Ok(token_data) = decode::<FirebaseClaims>(
+                    token,
+                    &DecodingKey::from_secret(&[]),
+                    &validation,
+                ) {
+                    if let Some(email) = token_data.claims.email {
+                        // STRICT ADMIN CHECK
+                        return email.to_lowercase() == "samyakjain092006@gmail.com";
+                    }
+                }
+            }
+        }
+    }
+    false
+}
 
 fn extract_user(headers: &HeaderMap) -> String {
     if let Some(auth_header) = headers.get("authorization") {
@@ -55,21 +79,22 @@ fn extract_user(headers: &HeaderMap) -> String {
 }
 
 // GET /problems - List all available problems with their descriptions & limits
-pub async fn get_problems(
-    State(state): State<Arc<AppState>>,
-) -> Json<Vec<Problem>> {
+pub async fn get_problems(State(state): State<Arc<AppState>>) -> Json<Vec<Problem>> {
     let problems = state.problems.read().await;
     let list: Vec<Problem> = problems.values().cloned().collect();
     Json(list)
 }
 
-// POST /problems - Upload a new problem with custom test cases & limits
 pub async fn create_problem(
+    headers: HeaderMap,
     State(state): State<Arc<AppState>>,
     Json(payload): Json<CreateProblemRequest>,
 ) -> Result<Json<Problem>, (StatusCode, String)> {
-    let mut problems = state.problems.write().await;
+    if !is_admin(&headers) {
+        return Err((StatusCode::FORBIDDEN, "Admin access required".into()));
+    }
 
+    let mut problems = state.problems.write().await;
     if problems.contains_key(&payload.id) {
         return Err((StatusCode::BAD_REQUEST, "Problem ID already exists".into()));
     }
@@ -85,6 +110,51 @@ pub async fn create_problem(
 
     problems.insert(payload.id, problem.clone());
     Ok(Json(problem))
+}
+
+pub async fn update_problem(
+    headers: HeaderMap,
+    State(state): State<Arc<AppState>>,
+    Path(id): Path<String>,
+    Json(payload): Json<CreateProblemRequest>,
+) -> Result<Json<Problem>, (StatusCode, String)> {
+    if !is_admin(&headers) {
+        return Err((StatusCode::FORBIDDEN, "Admin access required".into()));
+    }
+
+    let mut problems = state.problems.write().await;
+    if !problems.contains_key(&id) {
+        return Err((StatusCode::NOT_FOUND, "Problem not found".into()));
+    }
+
+    let problem = Problem {
+        id: payload.id.clone(), // Allowed to rename ID, but keys by original path
+        title: payload.title,
+        description: payload.description,
+        time_limit_ms: payload.time_limit_ms,
+        memory_limit_mb: payload.memory_limit_mb,
+        test_cases: payload.test_cases,
+    };
+
+    problems.insert(id, problem.clone());
+    Ok(Json(problem))
+}
+
+pub async fn delete_problem(
+    headers: HeaderMap,
+    State(state): State<Arc<AppState>>,
+    Path(id): Path<String>,
+) -> Result<StatusCode, (StatusCode, String)> {
+    if !is_admin(&headers) {
+        return Err((StatusCode::FORBIDDEN, "Admin access required".into()));
+    }
+
+    let mut problems = state.problems.write().await;
+    if problems.remove(&id).is_some() {
+        Ok(StatusCode::NO_CONTENT)
+    } else {
+        Err((StatusCode::NOT_FOUND, "Problem not found".into()))
+    }
 }
 pub async fn submit_code(
     State(state): State<Arc<AppState>>,
