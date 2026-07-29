@@ -8,6 +8,11 @@ use nix::sys::resource::{setrlimit, Resource, rlim_t};
 use crate::models::Verdict;
 use crate::state::{AppState, Job};
 
+
+unsafe extern "C" {
+    fn prctl(option: i32, arg2: u64, arg3: u64, arg4: u64, arg5: u64) -> i32;
+}
+
 pub async fn process_job(job: Job, state: Arc<AppState>) {
     update_verdict(&state, &job, Verdict::Running, None).await;
 
@@ -71,16 +76,25 @@ pub async fn process_job(job: Job, state: Arc<AppState>) {
             let start_time = std::time::Instant::now();
 
             let mut cmd = Command::new(&exe_path);
-            cmd.stdin(std::process::Stdio::piped())
-               .stdout(std::process::Stdio::piped())
-               .stderr(std::process::Stdio::piped());
+        
+        // NEW: Instantly assassinate the C++ process if the Tokio timeout triggers
+        cmd.kill_on_drop(true); 
+        
+        cmd.stdin(std::process::Stdio::piped())
+           .stdout(std::process::Stdio::piped())
+           .stderr(std::process::Stdio::piped());
 
-            unsafe {
+        unsafe {
                 cmd.pre_exec(move || {
-                    // DYNAMIC PER-PROBLEM MEMORY LIMIT
                     let _ = setrlimit(Resource::RLIMIT_AS, mem_limit_bytes, mem_limit_bytes);
                     let _ = setrlimit(Resource::RLIMIT_FSIZE, 0, 0);
                     let _ = setrlimit(Resource::RLIMIT_CORE, 0, 0);
+                    
+                    // NEW: Enforce CPU time strictly via the kernel
+                    let cpu_secs = (time_limit / 1000) + 1; // Round up to nearest second
+                    let _ = setrlimit(Resource::RLIMIT_CPU, cpu_secs, cpu_secs);
+
+                    prctl(4, 0, 0, 0, 0); 
                     Ok(())
                 });
             }
@@ -122,41 +136,59 @@ pub async fn process_job(job: Job, state: Arc<AppState>) {
                 peak_rss_kb
             });
 
-            // DYNAMIC PER-PROBLEM TIME LIMIT
+           // DYNAMIC PER-PROBLEM TIME LIMIT (WITH APPORT BUFFER)
+            // We add 2500ms so Tokio doesn't kill the process while the Linux crash reporter is analyzing it
             let run_result = tokio::time::timeout(
-                std::time::Duration::from_millis(time_limit),
+                std::time::Duration::from_millis(time_limit + 2500),
                 child.wait_with_output(),
             ).await;
 
             let elapsed_ms = start_time.elapsed().as_millis() as u64;
             let sampled_mem_kb = mem_sampler.await.unwrap_or(0);
 
+            // Re-adjust elapsed time so it doesn't include the Apport delay on the frontend UI
+            let final_time = if elapsed_ms > time_limit { time_limit } else { elapsed_ms };
+
             match run_result {
                 Ok(Ok(output)) => {
                     if output.status.success() {
                         let program_output = String::from_utf8_lossy(&output.stdout).trim().to_string();
                         if program_output == tc.expected {
-                            (index, Verdict::Accepted, None, elapsed_ms, sampled_mem_kb)
+                            (index, Verdict::Accepted, None, final_time, sampled_mem_kb)
                         } else {
                             let msg = format!("Expected: {}, Got: {}", tc.expected, program_output);
-                            (index, Verdict::WrongAnswer, Some(msg), elapsed_ms, sampled_mem_kb)
+                            (index, Verdict::WrongAnswer, Some(msg), final_time, sampled_mem_kb)
                         }
                     } else {
-                        let verdict = if let Some(signal) = output.status.signal() {
+                        let mut verdict = Verdict::RuntimeError;
+                        
+                        if let Some(signal) = output.status.signal() {
                             match signal {
-                                24 => Verdict::TimeLimitExceeded,
-                                9 | 11 => Verdict::MemoryLimitExceeded,
-                                _ => Verdict::RuntimeError,
+                                24 => verdict = Verdict::TimeLimitExceeded, // SIGXCPU (Soft CPU limit)
+                                6 => verdict = Verdict::MemoryLimitExceeded,  // SIGABRT (C++ bad_alloc)
+                                9 | 11 => { 
+                                    // Signal 9 (SIGKILL) is sent by BOTH the CPU hard limit AND the OOM killer.
+                                    // Signal 11 (SIGSEGV) is sent for segfaults, but can happen during failed allocations.
+                                    
+                                    // 1. Did memory spike right before death? -> MLE
+                                    if sampled_mem_kb >= (problem.memory_limit_mb * 1024).saturating_sub(2048) {
+                                        verdict = Verdict::MemoryLimitExceeded;
+                                    } 
+                                    // 2. Was it a SIGKILL and it ran out of time? -> TLE
+                                    else if signal == 9 && elapsed_ms >= time_limit {
+                                        verdict = Verdict::TimeLimitExceeded;
+                                    }
+                                }
+                                _ => {}
                             }
-                        } else {
-                            Verdict::RuntimeError
-                        };
+                        }
+
                         let stderr = String::from_utf8_lossy(&output.stderr).to_string();
-                        (index, verdict, Some(stderr), elapsed_ms, sampled_mem_kb)
+                        (index, verdict, Some(stderr), final_time, sampled_mem_kb)
                     }
                 }
-                Ok(Err(e)) => (index, Verdict::InternalError, Some(e.to_string()), elapsed_ms, sampled_mem_kb),
-                Err(_) => (index, Verdict::TimeLimitExceeded, Some("Wall time limit exceeded".into()), elapsed_ms, sampled_mem_kb),
+                Ok(Err(e)) => (index, Verdict::InternalError, Some(e.to_string()), final_time, sampled_mem_kb),
+                Err(_) => (index, Verdict::TimeLimitExceeded, Some("Wall time limit exceeded".into()), final_time, sampled_mem_kb),
             }
         });
 

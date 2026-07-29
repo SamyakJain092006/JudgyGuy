@@ -138,32 +138,55 @@
     }
 
     async function saveProblem() {
-        const token = await window.firebaseAuth.currentUser.getIdToken();
-        const editId = document.getElementById('editModeId').value;
-        const payload = {
-            id: document.getElementById('newProbId').value,
-            title: document.getElementById('newProbTitle').value,
-            description: document.getElementById('newProbDesc').value,
-            time_limit_ms: parseInt(document.getElementById('newProbTime').value),
-            memory_limit_mb: parseInt(document.getElementById('newProbMem').value),
-            test_cases: JSON.parse(document.getElementById('newProbTestCases').value)
-        };
+        try {
+            // 1. Safely parse JSON so it doesn't fail silently
+            let testCasesParsed;
+            try {
+                testCasesParsed = JSON.parse(document.getElementById('newProbTestCases').value);
+            } catch (jsonError) {
+                alert("❌ Error: Invalid JSON format in Test Cases. Please ensure quotes, brackets, and commas are correct.");
+                return; // Stop the upload process
+            }
 
-        const method = editId ? 'PUT' : 'POST';
-        const url = editId ? `${API_BASE}/problems/${editId}` : `${API_BASE}/problems`;
+            // 2. Build the payload
+            const editId = document.getElementById('editModeId').value;
+            const payload = {
+                id: document.getElementById('newProbId').value,
+                title: document.getElementById('newProbTitle').value,
+                description: document.getElementById('newProbDesc').value,
+                time_limit_ms: parseInt(document.getElementById('newProbTime').value),
+                memory_limit_mb: parseInt(document.getElementById('newProbMem').value),
+                test_cases: testCasesParsed
+            };
 
-        const res = await fetch(url, {
-            method: method,
-            headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
-            body: JSON.stringify(payload)
-        });
+            // 3. Validation
+            if (!payload.id || !payload.title) {
+                alert("❌ Error: Problem ID and Title cannot be empty.");
+                return;
+            }
 
-        if (res.ok) {
-            alert(editId ? "Updated!" : "Created!");
-            clearForm();
-            loadProblems();
-        } else {
-            alert("Error: " + await res.text());
+            // 4. Send to Backend
+            const token = await window.firebaseAuth.currentUser.getIdToken();
+            const method = editId ? 'PUT' : 'POST';
+            const url = editId ? `${API_BASE}/problems/${editId}` : `${API_BASE}/problems`;
+
+            const res = await fetch(url, {
+                method: method,
+                headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
+                body: JSON.stringify(payload)
+            });
+
+            if (res.ok) {
+                alert(editId ? "✅ Problem successfully updated!" : "✅ Problem successfully created!");
+                clearForm();
+                loadProblems(); // Refresh the list
+            } else {
+                alert("❌ Server Error: " + await res.text());
+            }
+            
+        } catch (e) {
+            alert("❌ Network Error: Could not connect to backend. Is 'cargo run' actively running in your terminal?");
+            console.error(e);
         }
     }
 
