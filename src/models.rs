@@ -30,6 +30,7 @@ pub struct CreateProblemRequest {
 
 
 #[derive(Debug, Deserialize, Clone)]
+#[serde(rename_all = "camelCase")]
 pub struct SubmissionRequest {
     pub language: String,
     pub source_code: String,

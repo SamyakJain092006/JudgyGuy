@@ -82,6 +82,8 @@ window.handleFileUpload = function(event) {
 };
 
 window.submitCode = async function() {
+    console.log("BUTTON CLICKED! Starting submission process...");
+    
     const problemId = document.getElementById('problemId').value;
     const language = document.getElementById('language').value;
     const sourceCode = document.getElementById('sourceCode').value;
@@ -91,37 +93,61 @@ window.submitCode = async function() {
     const metricTime = document.getElementById('metricTime');
     const metricMemory = document.getElementById('metricMemory');
     
+    // NEW: Prevent submission if no problem is selected (e.g., database is empty)
+    if (!problemId) {
+        alert("Error: No problem selected. Please create a problem in the Admin Panel first.");
+        return; 
+    }
+
+    // 1. Disable button and update UI
     submitBtn.disabled = true;
     submitBtn.textContent = "Evaluating...";
-    resultOutput.textContent = "Sending code to backend queue...";
+    resultOutput.textContent = "Authenticating and sending code to backend queue...";
     statusBadge.style.display = 'none';
     metricTime.textContent = "-- ms";
     metricMemory.textContent = "-- MB";
 
-    let token = null;
-    let currentUser = "Anonymous";
-    
-    if (window.firebaseAuth && window.firebaseAuth.currentUser) {
-        token = await window.firebaseAuth.currentUser.getIdToken(true);
-        currentUser = window.firebaseAuth.currentUser.displayName || window.firebaseAuth.currentUser.email.split('@')[0];
-    }
-
-    const headers = { 'Content-Type': 'application/json' };
-    if (token) headers['Authorization'] = `Bearer ${token}`;
-
+    // 2. Put EVERYTHING inside the try...catch block
     try {
-        const response = await fetch(`${API_BASE}/submit`, {
+        let token = null;
+        let currentUser = "Anonymous";
+        
+        // Fetch the token inside the try block so if it fails, it gets caught!
+        if (window.firebaseAuth && window.firebaseAuth.currentUser) {
+            token = await window.firebaseAuth.currentUser.getIdToken(true);
+            currentUser = window.firebaseAuth.currentUser.displayName || window.firebaseAuth.currentUser.email.split('@')[0];
+        }
+
+        const headers = { 'Content-Type': 'application/json' };
+        if (token) headers['Authorization'] = `Bearer ${token}`;
+
+        const response = await fetch(`${API_BASE}/submissions`, {
             method: 'POST',
             headers: headers,
-            body: JSON.stringify({ problem_id: problemId, language: language, source_code: sourceCode })
+            body: JSON.stringify({ 
+                problemId: problemId, 
+                language: language, 
+                sourceCode: sourceCode,
+                userName: currentUser 
+            })
         });
 
-        if (!response.ok) throw new Error(`Server error: ${response.status}`);
+        if (!response.ok) {
+            const errorText = await response.text(); 
+            throw new Error(`Status ${response.status}: ${errorText}`);
+        }
+        
         const data = await response.json();
-        pollStatus(data.id, problemId, language, currentUser);
+        
+        // Start polling for results
+        pollStatus(data.job_id, problemId, language, currentUser); 
 
     } catch (error) {
-        resultOutput.textContent = `Connection Error: ${error.message}\nEnsure the Rust server is running.`;
+        // 3. If ANYTHING fails (Firebase, Network, Backend), this will now catch it and fix the UI
+        console.error("Submission Error:", error);
+        resultOutput.textContent = `Error:\n${error.message}\n\nCheck your backend terminal (cargo run) to see if it crashed.`;
+        
+        // RE-ENABLE THE BUTTON!
         submitBtn.disabled = false;
         submitBtn.textContent = "Run Evaluation";
     }
@@ -220,3 +246,12 @@ function renderHistory() {
         </tr>
     `).join('');
 }
+
+// NEW: Foolproof event listener that completely blocks page reloads
+document.getElementById('submitBtn').addEventListener('click', (event) => {
+    event.preventDefault(); // 1. Stop any phantom page reloads
+    console.log("Button click successfully intercepted!"); // 2. Prove the click works
+    
+    // 3. Trigger your main function manually
+    window.submitCode(); 
+});

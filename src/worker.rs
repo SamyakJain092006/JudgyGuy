@@ -8,7 +8,8 @@ use nix::sys::resource::{setrlimit, Resource, rlim_t};
 
 use crate::models::Verdict;
 use crate::state::{AppState, Job};
-
+use sqlx::Row;
+use crate::models::{Problem, TestCase};
 
 unsafe extern "C" {
     fn prctl(option: i32, arg2: u64, arg3: u64, arg4: u64, arg5: u64) -> i32;
@@ -55,15 +56,30 @@ pub async fn process_job(job: Job, state: Arc<AppState>) {
     }
 
     // --- DYNAMIC PROBLEM & LIMIT LOOKUP ---
-    let problem = {
-        let problems = state.problems.read().await;
-        match problems.get(&job.request.problem_id) {
-            Some(p) => p.clone(),
-            None => {
-                update_verdict(&state, &job, Verdict::InternalError, Some("Problem not found".into())).await;
-                let _ = fs::remove_dir_all(&workspace).await;
-                return;
+    let problem_record = sqlx::query(
+        "SELECT title, description, time_limit_ms, memory_limit_mb, test_cases FROM problems WHERE id = ?"
+    )
+    .bind(&job.request.problem_id)
+    .fetch_optional(&state.db_pool)
+    .await;
+
+    let problem = match problem_record {
+        Ok(Some(row)) => {
+            let tc_str: String = row.get("test_cases");
+            let test_cases: Vec<TestCase> = serde_json::from_str(&tc_str).unwrap_or_default();
+            Problem {
+                id: job.request.problem_id.clone(),
+                title: row.get("title"),
+                description: row.get("description"),
+                time_limit_ms: row.get::<i64, _>("time_limit_ms") as u64,
+                memory_limit_mb: row.get::<i64, _>("memory_limit_mb") as u64,
+                test_cases,
             }
+        },
+        _ => {
+            update_verdict(&state, &job, Verdict::InternalError, Some("Problem not found".into())).await;
+            let _ = fs::remove_dir_all(&workspace).await;
+            return;
         }
     };
 
@@ -151,8 +167,8 @@ pub async fn process_job(job: Job, state: Arc<AppState>) {
            // DYNAMIC PER-PROBLEM TIME LIMIT (WITH APPORT BUFFER)
             // We add 2500ms so Tokio doesn't kill the process while the Linux crash reporter is analyzing it
             // NEW: Take ownership of the pipes so we can read them manually
-            let mut stdout = child.stdout.take().unwrap();
-            let mut stderr = child.stderr.take().unwrap();
+            let stdout = child.stdout.take().unwrap();
+            let stderr = child.stderr.take().unwrap();
 
             // NEW: Spawn a task to read exactly 64KB (65536 bytes) of stdout and stop
             let stdout_task = tokio::spawn(async move {
@@ -244,24 +260,34 @@ pub async fn process_job(job: Job, state: Arc<AppState>) {
         }
     }
 
-    {
-        let mut results = state.results.write().await;
-        if let Some(result) = results.get_mut(&job.id) {
-            result.verdict = final_verdict;
-            result.message = final_message;
-            result.time_ms = Some(max_time_ms);
-            result.memory_kb = Some(max_mem_kb);
-            result.failed_test = failed_test_num;
-        }
-    }
+   // NEW: Save the final result permanently to the SQLite database
+    let verdict_string = format!("{:?}", final_verdict);
+    let job_id_str = job.id.to_string();
+
+    let _ = sqlx::query(
+        "UPDATE submissions 
+         SET verdict = ?, time_ms = ?, memory_kb = ?, failed_test = ?, message = ? 
+         WHERE id = ?"
+    )
+    .bind(&verdict_string)
+    .bind(max_time_ms as i64)
+    .bind(max_mem_kb as i64)
+    .bind(failed_test_num.map(|n| n as i64))
+    .bind(&final_message)
+    .bind(&job_id_str)
+    .execute(&state.db_pool)
+    .await;
 
     let _ = fs::remove_dir_all(&workspace).await;
 }
 
 async fn update_verdict(state: &Arc<AppState>, job: &Job, verdict: Verdict, message: Option<String>) {
-    let mut results = state.results.write().await;
-    if let Some(result) = results.get_mut(&job.id) {
-        result.verdict = verdict;
-        result.message = message;
-    }
+    let verdict_str = format!("{:?}", verdict);
+    
+    let _ = sqlx::query("UPDATE submissions SET verdict = ?, message = ? WHERE id = ?")
+        .bind(verdict_str)
+        .bind(message)
+        .bind(job.id.to_string())
+        .execute(&state.db_pool)
+        .await;
 }

@@ -7,10 +7,11 @@ use std::sync::Arc;
 use uuid::Uuid;
 use jsonwebtoken::{decode, DecodingKey, Validation, Algorithm};
 use serde::Deserialize;
-
+use serde_json::{json, Value};
+use sqlx::Row; // NEW: Required to pull values out of dynamic database rows
 use crate::models::{SubmissionRequest, SubmissionResult, Verdict};
 use crate::state::{AppState, Job};
-use crate::models::{Problem, CreateProblemRequest};
+use crate::models::{Problem, CreateProblemRequest, TestCase};
 
 #[derive(Debug, Deserialize)]
 pub struct FirebaseClaims {
@@ -80,9 +81,22 @@ fn extract_user(headers: &HeaderMap) -> String {
 
 // GET /problems - List all available problems with their descriptions & limits
 pub async fn get_problems(State(state): State<Arc<AppState>>) -> Json<Vec<Problem>> {
-    let problems = state.problems.read().await;
-    let list: Vec<Problem> = problems.values().cloned().collect();
-    Json(list)
+    let rows = sqlx::query("SELECT * FROM problems").fetch_all(&state.db_pool).await.unwrap_or_default();
+    let mut problems = Vec::new();
+    
+    for row in rows {
+        let tc_str: String = row.get("test_cases");
+        let test_cases: Vec<TestCase> = serde_json::from_str(&tc_str).unwrap_or_default();
+        problems.push(Problem {
+            id: row.get("id"),
+            title: row.get("title"),
+            description: row.get("description"),
+            time_limit_ms: row.get::<i64, _>("time_limit_ms") as u64,
+            memory_limit_mb: row.get::<i64, _>("memory_limit_mb") as u64,
+            test_cases,
+        });
+    }
+    Json(problems)
 }
 
 pub async fn create_problem(
@@ -90,26 +104,21 @@ pub async fn create_problem(
     State(state): State<Arc<AppState>>,
     Json(payload): Json<CreateProblemRequest>,
 ) -> Result<Json<Problem>, (StatusCode, String)> {
-    if !is_admin(&headers) {
-        return Err((StatusCode::FORBIDDEN, "Admin access required".into()));
-    }
+    if !is_admin(&headers) { return Err((StatusCode::FORBIDDEN, "Admin access required".into())); }
+    
+    let tc_json = serde_json::to_string(&payload.test_cases).unwrap_or_else(|_| "[]".to_string());
+    
+    let res = sqlx::query("INSERT INTO problems (id, title, description, time_limit_ms, memory_limit_mb, test_cases) VALUES (?, ?, ?, ?, ?, ?)")
+        .bind(&payload.id).bind(&payload.title).bind(&payload.description)
+        .bind(payload.time_limit_ms as i64).bind(payload.memory_limit_mb as i64).bind(&tc_json)
+        .execute(&state.db_pool).await;
 
-    let mut problems = state.problems.write().await;
-    if problems.contains_key(&payload.id) {
-        return Err((StatusCode::BAD_REQUEST, "Problem ID already exists".into()));
-    }
+    if res.is_err() { return Err((StatusCode::BAD_REQUEST, "Problem ID already exists".into())); }
 
-    let problem = Problem {
-        id: payload.id.clone(),
-        title: payload.title,
-        description: payload.description,
-        time_limit_ms: payload.time_limit_ms,
-        memory_limit_mb: payload.memory_limit_mb,
-        test_cases: payload.test_cases,
-    };
-
-    problems.insert(payload.id, problem.clone());
-    Ok(Json(problem))
+    Ok(Json(Problem {
+        id: payload.id, title: payload.title, description: payload.description,
+        time_limit_ms: payload.time_limit_ms, memory_limit_mb: payload.memory_limit_mb, test_cases: payload.test_cases,
+    }))
 }
 
 pub async fn update_problem(
@@ -118,82 +127,108 @@ pub async fn update_problem(
     Path(id): Path<String>,
     Json(payload): Json<CreateProblemRequest>,
 ) -> Result<Json<Problem>, (StatusCode, String)> {
-    if !is_admin(&headers) {
-        return Err((StatusCode::FORBIDDEN, "Admin access required".into()));
-    }
+    if !is_admin(&headers) { return Err((StatusCode::FORBIDDEN, "Admin access required".into())); }
+    
+    let tc_json = serde_json::to_string(&payload.test_cases).unwrap_or_else(|_| "[]".to_string());
+    
+    let res = sqlx::query("UPDATE problems SET title = ?, description = ?, time_limit_ms = ?, memory_limit_mb = ?, test_cases = ? WHERE id = ?")
+        .bind(&payload.title).bind(&payload.description).bind(payload.time_limit_ms as i64)
+        .bind(payload.memory_limit_mb as i64).bind(&tc_json).bind(&id)
+        .execute(&state.db_pool).await;
 
-    let mut problems = state.problems.write().await;
-    if !problems.contains_key(&id) {
-        return Err((StatusCode::NOT_FOUND, "Problem not found".into()));
-    }
+    if res.is_err() || res.unwrap().rows_affected() == 0 { return Err((StatusCode::NOT_FOUND, "Problem not found".into())); }
 
-    let problem = Problem {
-        id: payload.id.clone(), // Allowed to rename ID, but keys by original path
-        title: payload.title,
-        description: payload.description,
-        time_limit_ms: payload.time_limit_ms,
-        memory_limit_mb: payload.memory_limit_mb,
-        test_cases: payload.test_cases,
-    };
-
-    problems.insert(id, problem.clone());
-    Ok(Json(problem))
+    Ok(Json(Problem {
+        id: payload.id, title: payload.title, description: payload.description,
+        time_limit_ms: payload.time_limit_ms, memory_limit_mb: payload.memory_limit_mb, test_cases: payload.test_cases,
+    }))
 }
+
 
 pub async fn delete_problem(
     headers: HeaderMap,
     State(state): State<Arc<AppState>>,
     Path(id): Path<String>,
 ) -> Result<StatusCode, (StatusCode, String)> {
-    if !is_admin(&headers) {
-        return Err((StatusCode::FORBIDDEN, "Admin access required".into()));
-    }
-
-    let mut problems = state.problems.write().await;
-    if problems.remove(&id).is_some() {
-        Ok(StatusCode::NO_CONTENT)
-    } else {
-        Err((StatusCode::NOT_FOUND, "Problem not found".into()))
-    }
+    if !is_admin(&headers) { return Err((StatusCode::FORBIDDEN, "Admin access required".into())); }
+    
+    let res = sqlx::query("DELETE FROM problems WHERE id = ?").bind(&id).execute(&state.db_pool).await;
+    
+    if res.is_ok() && res.unwrap().rows_affected() > 0 { Ok(StatusCode::NO_CONTENT) } 
+    else { Err((StatusCode::NOT_FOUND, "Problem not found".into())) }
 }
+
 pub async fn submit_code(
     State(state): State<Arc<AppState>>,
-    headers: HeaderMap,
-    Json(mut payload): Json<SubmissionRequest>,
-) -> Result<Json<SubmissionResult>, (StatusCode, String)> {
+    Json(payload): Json<SubmissionRequest>,
+) -> Result<Json<Value>, StatusCode> {
     let job_id = Uuid::new_v4();
-    let user_name = extract_user(&headers); // Extract from Firebase Token!
-    payload.user_name = Some(user_name.clone());
+    let job_id_str = job_id.to_string();
 
-    let initial_result = SubmissionResult {
+    // 1. Immediately log the submission to SQLite as 'Pending'
+    let insert_result = sqlx::query(
+        "INSERT INTO submissions (id, problem_id, verdict) VALUES (?, ?, 'Pending')"
+    )
+    .bind(&job_id_str)
+    .bind(&payload.problem_id)
+    .execute(&state.db_pool)
+    .await;
+
+    if insert_result.is_err() {
+        return Err(StatusCode::INTERNAL_SERVER_ERROR);
+    }
+
+    // 2. Send the job payload to the background Tokio worker
+    let job = Job {
         id: job_id,
-        verdict: Verdict::Pending,
-        time_ms: None,
-        memory_kb: None,
-        failed_test: None,
-        message: None,
-        user_name: user_name.clone(),
+        request: payload,
     };
 
-    let mut results = state.results.write().await;
-    results.insert(job_id, initial_result.clone());
-    drop(results);
+    if state.job_queue.send(job).await.is_err() {
+        // If the queue is dead, update the database to reflect the failure
+        let _ = sqlx::query("UPDATE submissions SET verdict = 'InternalError' WHERE id = ?")
+            .bind(&job_id_str)
+            .execute(&state.db_pool)
+            .await;
+            
+        return Err(StatusCode::INTERNAL_SERVER_ERROR);
+    }
 
-    let job = Job { id: job_id, request: payload };
-    let _ = state.job_queue.send(job).await;
-
-    Ok(Json(initial_result))
+    // 3. Return the UUID to the frontend
+    Ok(Json(json!({
+        "success": true,
+        "job_id": job_id_str
+    })))
 }
 
-// ... (keep get_status the same)
-pub async fn get_status(
+
+pub async fn get_result(
     State(state): State<Arc<AppState>>,
     Path(id): Path<Uuid>,
-) -> Result<Json<SubmissionResult>, StatusCode> {
-    let results = state.results.read().await;
-    
-    match results.get(&id) {
-        Some(result) => Ok(Json(result.clone())),
-        None => Err(StatusCode::NOT_FOUND),
+) -> Result<Json<Value>, StatusCode> {
+    let job_id_str = id.to_string();
+
+    // Changed sqlx::query! to sqlx::query with .bind()
+    let record = sqlx::query(
+        "SELECT verdict, time_ms, memory_kb, failed_test, message FROM submissions WHERE id = ?"
+    )
+    .bind(&job_id_str)
+    .fetch_optional(&state.db_pool)
+    .await;
+
+    match record {
+        Ok(Some(row)) => {
+            let response = json!({
+                "id": job_id_str,
+                "verdict": row.get::<String, _>("verdict"),
+                "time_ms": row.get::<Option<i64>, _>("time_ms"),
+                "memory_kb": row.get::<Option<i64>, _>("memory_kb"),
+                "failed_test": row.get::<Option<i64>, _>("failed_test"),
+                "message": row.get::<Option<String>, _>("message"),
+            });
+            Ok(Json(response))
+        }
+        Ok(None) => Err(StatusCode::NOT_FOUND),
+        Err(_) => Err(StatusCode::INTERNAL_SERVER_ERROR),
     }
 }

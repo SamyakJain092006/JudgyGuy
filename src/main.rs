@@ -14,6 +14,8 @@ use tracing::info;
 use tower_http::cors::CorsLayer;
 use crate::models::{Problem, TestCase};
 use crate::state::AppState;
+use sqlx::sqlite::{SqlitePoolOptions, SqliteConnectOptions};
+use std::str::FromStr;
 
 #[tokio::main]
 async fn main() {
@@ -21,41 +23,52 @@ async fn main() {
 
     let (tx, mut rx) = mpsc::channel(1000);
 
-    // Seed initial problems into memory
-    let mut initial_problems = HashMap::new();
-    initial_problems.insert(
-        "problem_sum".to_string(),
-        Problem {
-            id: "problem_sum".to_string(),
-            title: "Problem Sum".to_string(),
-            description: "Given two integers a and b, output their sum.".to_string(),
-            time_limit_ms: 1000,
-            memory_limit_mb: 256,
-            test_cases: vec![
-                TestCase { input: "5 10\n".into(), expected: "15".into() },
-                TestCase { input: "100 200\n".into(), expected: "300".into() },
-            ],
-        },
-    );
-    initial_problems.insert(
-        "problem_mult".to_string(),
-        Problem {
-            id: "problem_mult".to_string(),
-            title: "Problem Multiplication".to_string(),
-            description: "Given two integers a and b, output their product.".to_string(),
-            time_limit_ms: 2000,
-            memory_limit_mb: 512,
-            test_cases: vec![
-                TestCase { input: "4 5\n".into(), expected: "20".into() },
-                TestCase { input: "3 7\n".into(), expected: "21".into() },
-            ],
-        },
-    );
+    
+
+    // 1. Connect to SQLite (Creates a file named 'judge_data.db' in your project root)
+let db_options = SqliteConnectOptions::from_str("sqlite:///tmp/judge_data.db?mode=rwc").unwrap();
+    
+    let db_pool = SqlitePoolOptions::new()
+        .max_connections(5)
+        .connect_with(db_options)
+        .await
+        .expect("Failed to connect to SQLite");
+
+    // 2. Create the table if it doesn't exist
+
+    sqlx::query(
+        "CREATE TABLE IF NOT EXISTS problems (
+            id TEXT PRIMARY KEY,
+            title TEXT NOT NULL,
+            description TEXT NOT NULL,
+            time_limit_ms INTEGER NOT NULL,
+            memory_limit_mb INTEGER NOT NULL,
+            test_cases TEXT NOT NULL
+        );"
+    )
+    .execute(&db_pool)
+    .await
+    .unwrap();
+
+    sqlx::query(
+        "CREATE TABLE IF NOT EXISTS submissions (
+            id TEXT PRIMARY KEY,
+            problem_id TEXT NOT NULL,
+            verdict TEXT NOT NULL,
+            time_ms INTEGER,
+            memory_kb INTEGER,
+            failed_test INTEGER,
+            message TEXT,
+            timestamp DATETIME DEFAULT CURRENT_TIMESTAMP
+        );"
+    )
+    .execute(&db_pool)
+    .await
+    .unwrap();
 
     let shared_state = Arc::new(AppState {
-        results: RwLock::new(HashMap::new()),
+        db_pool,
         job_queue: tx,
-        problems: RwLock::new(initial_problems),
         execution_semaphore: Arc::new(Semaphore::new(4)),
     });
 
@@ -72,8 +85,8 @@ async fn main() {
     let app = Router::new()
         .route("/problems", get(handlers::get_problems).post(handlers::create_problem))
         .route("/problems/:id", put(handlers::update_problem).delete(handlers::delete_problem)) // ADD THIS LINE
-        .route("/submit", post(handlers::submit_code))
-        .route("/status/:id", get(handlers::get_status))
+        .route("/submissions", post(handlers::submit_code)) // CHANGED to /submissions
+        .route("/status/:id", get(handlers::get_result))
         .layer(CorsLayer::permissive())
         .with_state(shared_state);
 
