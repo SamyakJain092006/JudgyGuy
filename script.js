@@ -140,7 +140,7 @@ window.submitCode = async function() {
         const data = await response.json();
         
         // Start polling for results
-        pollStatus(data.job_id, problemId, language, currentUser); 
+        pollStatus(data.jobId, problemId, language, currentUser);
 
     } catch (error) {
         // 3. If ANYTHING fails (Firebase, Network, Backend), this will now catch it and fix the UI
@@ -171,15 +171,17 @@ function pollStatus(jobId, problemId, language, currentUser) {
             statusBadge.className = `status-badge status-${result.verdict}`;
             statusBadge.textContent = result.verdict;
 
-            let timeDisplay = "-- ms";
-            if (result.time_ms !== null && result.time_ms !== undefined) {
-                timeDisplay = `${result.time_ms} ms`;
+           let timeDisplay = "-- ms";
+            // CHANGED: time_ms to timeMs
+            if (result.timeMs !== null && result.timeMs !== undefined) {
+                timeDisplay = `${result.timeMs} ms`;
                 metricTime.textContent = timeDisplay;
             }
 
             let memDisplay = "-- MB";
-            if (result.memory_kb !== null && result.memory_kb !== undefined && result.memory_kb > 0) {
-                memDisplay = `${(result.memory_kb / 1024).toFixed(2)} MB`;
+            // CHANGED: memory_kb to memoryKb
+            if (result.memoryKb !== null && result.memoryKb !== undefined && result.memoryKb > 0) {
+                memDisplay = `${(result.memoryKb / 1024).toFixed(2)} MB`;
                 metricMemory.textContent = memDisplay;
             } else if (result.verdict === 'CompileError') {
                 memDisplay = '-';
@@ -193,8 +195,9 @@ function pollStatus(jobId, problemId, language, currentUser) {
 
                 if (result.verdict === 'Accepted') {
                     resultOutput.textContent = "All test cases passed successfully!";
-                } else if (result.failed_test) {
-                    resultOutput.textContent = `❌ Failed on Test Case #${result.failed_test}\n\nDetails: ${result.message || ''}`;
+                // CHANGED: failed_test to failedTest
+                } else if (result.failedTest) {
+                    resultOutput.textContent = `❌ Failed on Test Case #${result.failedTest}\n\nDetails: ${result.message || ''}`;
                 } else {
                     resultOutput.textContent = result.message || "Execution failed.";
                 }

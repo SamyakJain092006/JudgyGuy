@@ -197,7 +197,7 @@ pub async fn submit_code(
     // 3. Return the UUID to the frontend
     Ok(Json(json!({
         "success": true,
-        "job_id": job_id_str
+        "jobId": job_id_str // CHANGED from job_id to jobId
     })))
 }
 
@@ -221,9 +221,9 @@ pub async fn get_result(
             let response = json!({
                 "id": job_id_str,
                 "verdict": row.get::<String, _>("verdict"),
-                "time_ms": row.get::<Option<i64>, _>("time_ms"),
-                "memory_kb": row.get::<Option<i64>, _>("memory_kb"),
-                "failed_test": row.get::<Option<i64>, _>("failed_test"),
+                "timeMs": row.get::<Option<i64>, _>("time_ms"),       // CHANGED to timeMs
+                "memoryKb": row.get::<Option<i64>, _>("memory_kb"),   // CHANGED to memoryKb
+                "failedTest": row.get::<Option<i64>, _>("failed_test"), // CHANGED to failedTest
                 "message": row.get::<Option<String>, _>("message"),
             });
             Ok(Json(response))

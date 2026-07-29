@@ -251,10 +251,11 @@ pub async fn process_job(job: Job, state: Arc<AppState>) {
     }
 
    // NEW: Save the final result permanently to the SQLite database
+    // Save final result
     let verdict_string = format!("{:?}", final_verdict);
     let job_id_str = job.id.to_string();
 
-    let _ = sqlx::query(
+    if let Err(e) = sqlx::query(
         "UPDATE submissions 
          SET verdict = ?, time_ms = ?, memory_kb = ?, failed_test = ?, message = ? 
          WHERE id = ?"
@@ -266,7 +267,10 @@ pub async fn process_job(job: Job, state: Arc<AppState>) {
     .bind(&final_message)
     .bind(&job_id_str)
     .execute(&state.db_pool)
-    .await;
+    .await
+    {
+        tracing::error!("❌ Failed to save final verdict for job {}: {:?}", job.id, e);
+    }
 
     let _ = fs::remove_dir_all(&workspace).await;
 }
@@ -274,10 +278,13 @@ pub async fn process_job(job: Job, state: Arc<AppState>) {
 async fn update_verdict(state: &Arc<AppState>, job: &Job, verdict: Verdict, message: Option<String>) {
     let verdict_str = format!("{:?}", verdict);
     
-    let _ = sqlx::query("UPDATE submissions SET verdict = ?, message = ? WHERE id = ?")
+    if let Err(e) = sqlx::query("UPDATE submissions SET verdict = ?, message = ? WHERE id = ?")
         .bind(verdict_str)
         .bind(message)
         .bind(job.id.to_string())
         .execute(&state.db_pool)
-        .await;
+        .await 
+    {
+        tracing::error!("❌ Failed to update running verdict for job {}: {:?}", job.id, e);
+    }
 }

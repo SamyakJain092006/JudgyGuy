@@ -14,8 +14,9 @@ use tracing::info;
 use tower_http::cors::CorsLayer;
 use crate::models::{Problem, TestCase};
 use crate::state::AppState;
-use sqlx::sqlite::{SqlitePoolOptions, SqliteConnectOptions};
+use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions};
 use std::str::FromStr;
+use std::time::Duration;
 
 #[tokio::main]
 async fn main() {
@@ -26,8 +27,11 @@ async fn main() {
     
 
     // 1. Connect to SQLite (Creates a file named 'judge_data.db' in your project root)
-let db_options = SqliteConnectOptions::from_str("sqlite:///tmp/judge_data.db?mode=rwc").unwrap();
-    
+let db_options = SqliteConnectOptions::from_str("sqlite://judge_data.db?mode=rwc")
+        .unwrap()
+        .journal_mode(SqliteJournalMode::Wal) // Allows concurrent reads & writes
+        .busy_timeout(Duration::from_secs(5));  // Waits up to 5s if DB is locked
+
     let db_pool = SqlitePoolOptions::new()
         .max_connections(5)
         .connect_with(db_options)

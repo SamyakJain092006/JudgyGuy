@@ -4,6 +4,11 @@
         "*.db",
         "*.db-journal",
         "*.db-wal",
-        "target/**"
+        "*.db-shm",
+        "target/**",
+        "*.cpp",      
+        "*.out",      
+        "*.exe",
+        "temp/**"     
     ]
 }
