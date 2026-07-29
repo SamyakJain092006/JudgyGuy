@@ -13,6 +13,8 @@ use crate::models::{Problem, TestCase};
 
 unsafe extern "C" {
     fn prctl(option: i32, arg2: u64, arg3: u64, arg4: u64, arg5: u64) -> i32;
+    fn setpgid(pid: i32, pgid: i32) -> i32; // NEW: To isolate processes
+    fn kill(pid: i32, sig: i32) -> i32;     // NEW: To assassinate process groups
 }
 
 pub async fn process_job(job: Job, state: Arc<AppState>) {
@@ -33,7 +35,6 @@ pub async fn process_job(job: Job, state: Arc<AppState>) {
     // --- COMPILATION PHASE ---
     let executable_path = workspace.join("solution");
     let compile_result = Command::new("g++")
-        .arg("-O2")
         .arg("-std=c++17")
         .arg("-static") // NEW: Embeds all shared libraries into the executable
         .arg(&source_path)
@@ -93,36 +94,38 @@ pub async fn process_job(job: Job, state: Arc<AppState>) {
         let handle = tokio::spawn(async move {
             let _permit = state_clone.execution_semaphore.acquire().await.unwrap();
             let start_time = std::time::Instant::now();
+            
+            // NEW: Define where the kernel will write our peak physical memory
+            // Update it to this:
+            let mem_file = jail_dir.join(format!("mem_{}.txt", index));
 
-            // NEW: Instead of running the executable directly, we use the chroot warden
-            let mut cmd = Command::new("chroot");
-            
-            // 1. Strip privileges: Run as the unprivileged 'nobody' user
+            // NEW: Wrap the entire execution in the GNU time utility
+            let mut cmd = Command::new("/usr/bin/time");
+            cmd.arg("-f").arg("%M");       // Extract strictly Max RSS (Physical RAM) in Kilobytes
+            cmd.arg("-o").arg(&mem_file);  // Output directly to our secure workspace
+            cmd.arg("chroot");
             cmd.arg("--userspec=nobody:nogroup"); 
-            
-            // 2. Set the jail: Make the workspace act as the root '/' directory
             cmd.arg(&jail_dir);
-            
-            // 3. The target: Because the workspace is now '/', the path is just '/solution'
             cmd.arg("/solution"); 
-        
-            // Instantly assassinate the chroot process if the Tokio timeout triggers
-            cmd.kill_on_drop(true); 
-            
+
             cmd.stdin(std::process::Stdio::piped())
                .stdout(std::process::Stdio::piped())
                .stderr(std::process::Stdio::piped());
 
             unsafe {
                 cmd.pre_exec(move || {
+                    setpgid(0, 0); 
+                    
                     let _ = setrlimit(Resource::RLIMIT_AS, mem_limit_bytes, mem_limit_bytes);
-                    let _ = setrlimit(Resource::RLIMIT_FSIZE, 0, 0);
+                    
+                    // FIX: Allow up to 2MB so GNU time can safely write mem_*.txt
+                    let _ = setrlimit(Resource::RLIMIT_FSIZE, 2 * 1024 * 1024, 2 * 1024 * 1024); 
+                    
                     let _ = setrlimit(Resource::RLIMIT_CORE, 0, 0);
                     
                     let cpu_secs = (time_limit / 1000) + 1;
                     let _ = setrlimit(Resource::RLIMIT_CPU, cpu_secs, cpu_secs);
 
-                    prctl(4, 0, 0, 0, 0); 
                     Ok(())
                 });
             }
@@ -132,76 +135,51 @@ pub async fn process_job(job: Job, state: Arc<AppState>) {
                 Err(e) => return (index, Verdict::InternalError, Some(e.to_string()), 0, 0),
             };
 
-            let pid = child.id().unwrap_or(0);
-            let status_path = format!("/proc/{}/status", pid);
+            let pid = child.id().unwrap_or(0) as i32; // Needed to target the process group
 
             if let Some(mut stdin) = child.stdin.take() {
                 use tokio::io::AsyncWriteExt;
                 let _ = stdin.write_all(tc.input.as_bytes()).await;
             }
 
-            let mem_sampler = tokio::spawn(async move {
-                let mut peak_rss_kb = 0u64;
-                if pid == 0 { return 0; }
-                
-                for _ in 0..150 {
-                    if let Ok(status) = tokio::fs::read_to_string(&status_path).await {
-                        for line in status.lines() {
-                            if line.starts_with("VmHWM:") || line.starts_with("VmRSS:") {
-                                let parts: Vec<&str> = line.split_whitespace().collect();
-                                if parts.len() >= 2 {
-                                    if let Ok(val) = parts[1].parse::<u64>() {
-                                        if val > peak_rss_kb { peak_rss_kb = val; }
-                                    }
-                                }
-                            }
-                        }
-                    } else {
-                        break;
-                    }
-                    tokio::time::sleep(tokio::time::Duration::from_millis(10)).await;
-                }
-                peak_rss_kb
-            });
-
-           // DYNAMIC PER-PROBLEM TIME LIMIT (WITH APPORT BUFFER)
-            // We add 2500ms so Tokio doesn't kill the process while the Linux crash reporter is analyzing it
-            // NEW: Take ownership of the pipes so we can read them manually
+            // REMOVED: The highly inaccurate 10ms background mem_sampler loop is gone!
+            
             let stdout = child.stdout.take().unwrap();
             let stderr = child.stderr.take().unwrap();
 
-            // NEW: Spawn a task to read exactly 64KB (65536 bytes) of stdout and stop
             let stdout_task = tokio::spawn(async move {
                 let mut buf = Vec::new();
                 let _ = stdout.take(64 * 1024).read_to_end(&mut buf).await;
                 buf
             });
 
-            // NEW: Spawn a task to read exactly 64KB of stderr and stop
             let stderr_task = tokio::spawn(async move {
                 let mut buf = Vec::new();
                 let _ = stderr.take(64 * 1024).read_to_end(&mut buf).await;
                 buf
             });
 
-            // DYNAMIC PER-PROBLEM TIME LIMIT
             let run_result = tokio::time::timeout(
                 std::time::Duration::from_millis(time_limit + 2500),
-                child.wait(), // CHANGED: We use wait() now instead of wait_with_output()
+                child.wait(), 
             ).await;
 
             let elapsed_ms = start_time.elapsed().as_millis() as u64;
-            let sampled_mem_kb = mem_sampler.await.unwrap_or(0);
             
-            // NEW: Retrieve our capped strings
+            // NEW: Fetch the exact, flawless kernel reading
+            let sampled_mem_kb = if let Ok(mem_str) = tokio::fs::read_to_string(&mem_file).await {
+                mem_str.trim().parse::<u64>().unwrap_or(0)
+            } else {
+                0
+            };
+
+            let final_time = if elapsed_ms > time_limit { time_limit } else { elapsed_ms };
+
             let stdout_bytes = stdout_task.await.unwrap_or_default();
             let stderr_bytes = stderr_task.await.unwrap_or_default();
 
-            // Re-adjust elapsed time so it doesn't include the Apport delay on the frontend UI
-            let final_time = if elapsed_ms > time_limit { time_limit } else { elapsed_ms };
-
             match run_result {
-                Ok(Ok(exit_status)) => { // CHANGED: This is now an ExitStatus, not an Output
+                Ok(Ok(exit_status)) => { 
                     if exit_status.success() {
                         let program_output = String::from_utf8_lossy(&stdout_bytes).trim().to_string();
                         if program_output == tc.expected {
@@ -212,20 +190,28 @@ pub async fn process_job(job: Job, state: Arc<AppState>) {
                         }
                     } else {
                         let mut verdict = Verdict::RuntimeError;
+                        let code = exit_status.code().unwrap_or(0);
                         
-                        if let Some(signal) = exit_status.signal() {
-                            match signal {
-                                24 => verdict = Verdict::TimeLimitExceeded, // SIGXCPU 
-                                6 => verdict = Verdict::MemoryLimitExceeded,  // bad_alloc
-                                9 | 11 => { 
-                                    if sampled_mem_kb >= (problem.memory_limit_mb * 1024).saturating_sub(2048) {
-                                        verdict = Verdict::MemoryLimitExceeded;
-                                    } else if signal == 9 && elapsed_ms >= time_limit {
-                                        verdict = Verdict::TimeLimitExceeded;
-                                    }
+                        // FIX: GNU time shifts fatal kernel signals by 128
+                        let signal = if let Some(sig) = exit_status.signal() {
+                            sig
+                        } else if code > 128 {
+                            code - 128
+                        } else {
+                            0
+                        };
+                        
+                        match signal {
+                            24 => verdict = Verdict::TimeLimitExceeded,  
+                            6 => verdict = Verdict::MemoryLimitExceeded,  
+                            9 | 11 => { 
+                                if sampled_mem_kb >= (problem.memory_limit_mb * 1024).saturating_sub(2048) {
+                                    verdict = Verdict::MemoryLimitExceeded;
+                                } else if signal == 9 && elapsed_ms >= time_limit {
+                                    verdict = Verdict::TimeLimitExceeded;
                                 }
-                                _ => {}
                             }
+                            _ => {}
                         }
 
                         let stderr_str = String::from_utf8_lossy(&stderr_bytes).to_string();
@@ -233,7 +219,11 @@ pub async fn process_job(job: Job, state: Arc<AppState>) {
                     }
                 }
                 Ok(Err(e)) => (index, Verdict::InternalError, Some(e.to_string()), final_time, sampled_mem_kb),
-                Err(_) => (index, Verdict::TimeLimitExceeded, Some("Wall time limit exceeded".into()), final_time, sampled_mem_kb),
+                Err(_) => {
+                    // NEW: Assassinate the entire process group (-pid) so no orphans survive
+                    unsafe { kill(-pid, 9); } 
+                    (index, Verdict::TimeLimitExceeded, Some("Wall time limit exceeded".into()), final_time, sampled_mem_kb)
+                }
             }
         });
 
