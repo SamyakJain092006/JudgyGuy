@@ -1,0 +1,94 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Login - JudgyGuy OJ</title>
+    <link rel="stylesheet" href="style.css">
+</head>
+<body class="auth-page">
+
+<div class="auth-container card">
+    <h2 id="authTitle" style="text-align: center; color: var(--accent);">Sign In</h2>
+    
+    <div class="form-group" id="usernameGroup" style="display: none;">
+        <label>Unique Username</label>
+        <input type="text" id="authUsername" placeholder="e.g., CodeNinja99">
+    </div>
+
+    <div class="form-group">
+        <label>Email</label>
+        <input type="email" id="authEmail" placeholder="name@example.com">
+    </div>
+
+    <div class="form-group">
+        <label>Password</label>
+        <input type="password" id="authPassword" placeholder="••••••••">
+    </div>
+
+    <button id="authBtn" onclick="handleAuth()">Login</button>
+    
+    <p style="text-align: center; margin-top: 1rem; font-size: 0.9rem;">
+        <a href="#" id="toggleAuth" style="color: var(--accent); text-decoration: none;">Need an account? Register here.</a>
+    </p>
+</div>
+
+<script type="module">
+    import { initializeApp } from "https://www.gstatic.com/firebasejs/10.8.1/firebase-app.js";
+    import { getAuth, createUserWithEmailAndPassword, signInWithEmailAndPassword, updateProfile, onAuthStateChanged } 
+    from "https://www.gstatic.com/firebasejs/10.8.1/firebase-auth.js";
+
+    // ⚠️ PASTE YOUR FIREBASE CONFIG HERE:
+    const firebaseConfig = {
+  apiKey: "AIzaSyA-84pxQgSx6Q9pVOt5bLSHhn4Qa9XUyI8",
+  authDomain: "judgyguy.firebaseapp.com",
+  projectId: "judgyguy",
+  storageBucket: "judgyguy.firebasestorage.app",
+  messagingSenderId: "447480581342",
+  appId: "1:447480581342:web:6a27d70762ca24426ec64f",
+  measurementId: "G-69CY0FC0M1"
+};
+
+    const app = initializeApp(firebaseConfig);
+    const auth = getAuth(app);
+
+    // Redirect if already logged in
+    onAuthStateChanged(auth, (user) => {
+        if (user) window.location.href = "index.html";
+    });
+
+    let isLogin = true;
+
+    document.getElementById('toggleAuth').addEventListener('click', (e) => {
+        e.preventDefault();
+        isLogin = !isLogin;
+        document.getElementById('authTitle').textContent = isLogin ? "Sign In" : "Create Account";
+        document.getElementById('authBtn').textContent = isLogin ? "Login" : "Register";
+        document.getElementById('usernameGroup').style.display = isLogin ? "none" : "block";
+        e.target.textContent = isLogin ? "Need an account? Register here." : "Already have an account? Login.";
+    });
+
+    window.handleAuth = async () => {
+        const email = document.getElementById('authEmail').value;
+        const password = document.getElementById('authPassword').value;
+        const username = document.getElementById('authUsername').value;
+
+        if (!email || !password) return alert("Fill all fields");
+        if (!isLogin && !username) return alert("Username is required for registration");
+
+        try {
+            if (isLogin) {
+                await signInWithEmailAndPassword(auth, email, password);
+            } else {
+                const userCredential = await createUserWithEmailAndPassword(auth, email, password);
+                // Attach the unique username to the Firebase profile
+                await updateProfile(userCredential.user, { displayName: username });
+            }
+            window.location.href = "index.html"; // Redirect to judge
+        } catch (e) {
+            alert(`Error: ${e.message}`);
+        }
+    };
+</script>
+</body>
+</html>

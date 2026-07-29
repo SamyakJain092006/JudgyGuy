@@ -14,6 +14,7 @@ use crate::state::{AppState, Job};
 #[derive(Debug, Deserialize)]
 pub struct FirebaseClaims {
     pub email: Option<String>,
+    pub name: Option<String>, // Added to capture the custom username
 }
 
 // Decodes the Firebase JWT token sent from the browser
@@ -23,8 +24,6 @@ fn extract_user(headers: &HeaderMap) -> String {
             if auth_str.starts_with("Bearer ") {
                 let token = &auth_str[7..];
                 
-                // For local prototyping, we bypass Google's public key signature check 
-                // and just read the JSON payload. (In production, use a JWK fetcher).
                 let mut validation = Validation::new(Algorithm::RS256);
                 validation.insecure_disable_signature_validation();
                 validation.validate_exp = false;
@@ -35,8 +34,14 @@ fn extract_user(headers: &HeaderMap) -> String {
                     &DecodingKey::from_secret(&[]),
                     &validation,
                 ) {
+                    // 1. Try to use the custom username first
+                    if let Some(name) = token_data.claims.name {
+                        if !name.trim().is_empty() {
+                            return name;
+                        }
+                    }
+                    // 2. Fallback to email prefix if username is missing
                     if let Some(email) = token_data.claims.email {
-                        // Return the first part of the email as the username (e.g., samyak@test.com -> samyak)
                         return email.split('@').next().unwrap_or("User").to_string();
                     }
                 }
@@ -45,7 +50,6 @@ fn extract_user(headers: &HeaderMap) -> String {
     }
     "Anonymous".to_string()
 }
-
 pub async fn submit_code(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,

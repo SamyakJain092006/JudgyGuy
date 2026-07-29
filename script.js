@@ -3,63 +3,33 @@ const API_BASE = "http://localhost:3000";
 window.onload = function() {
     renderHistory();
     
-    // Firebase Auth State Listener
+    // Auth Guard: Redirect to auth.html if not logged in
     setTimeout(() => {
         if(window.firebaseAuth && window.fbOnAuthStateChanged) {
             window.fbOnAuthStateChanged(window.firebaseAuth, (user) => {
                 if (user) {
-                    document.getElementById('loggedOutView').style.display = 'none';
-                    document.getElementById('loggedInView').style.display = 'block';
-                    // Use the part before the @ in the email as the display name
-                    document.getElementById('userDisplayName').textContent = user.email.split('@')[0];
+                    // Display the custom username (or fallback to email)
+                    document.getElementById('userDisplayName').textContent = user.displayName || user.email.split('@')[0];
                 } else {
-                    document.getElementById('loggedOutView').style.display = 'block';
-                    document.getElementById('loggedInView').style.display = 'none';
+                    window.location.href = "auth.html"; // KICK UNAUTHENTICATED USERS OUT
                 }
             });
-        } else {
-            console.warn("Firebase SDK not loaded yet.");
         }
     }, 500); 
 };
 
-async function handleRegister() {
-    const email = document.getElementById('authEmail').value;
-    const password = document.getElementById('authPassword').value;
-    if (!email || !password) return alert("Please fill in both email and password.");
-
-    try {
-        await window.fbCreateUser(window.firebaseAuth, email, password);
-        alert("Registered and logged in successfully!");
-    } catch (e) {
-        alert(`Registration Error: ${e.message}`);
-    }
-}
-
-async function handleLogin() {
-    const email = document.getElementById('authEmail').value;
-    const password = document.getElementById('authPassword').value;
-    if (!email || !password) return alert("Please fill in both email and password.");
-
-    try {
-        await window.fbSignIn(window.firebaseAuth, email, password);
-    } catch (e) {
-        alert(`Login Error: ${e.message}`);
-    }
-}
-
-async function handleLogout() {
+window.handleLogout = async () => {
     try {
         await window.fbSignOut(window.firebaseAuth);
+        window.location.href = "auth.html";
     } catch (e) {
         alert(`Logout Error: ${e.message}`);
     }
-}
+};
 
 function handleFileUpload(event) {
     const file = event.target.files[0];
     if (!file) return;
-
     const reader = new FileReader();
     reader.onload = function(e) {
         document.getElementById('sourceCode').value = e.target.result;
@@ -74,30 +44,23 @@ async function submitCode() {
     const submitBtn = document.getElementById('submitBtn');
     const resultOutput = document.getElementById('resultOutput');
     const statusBadge = document.getElementById('statusBadge');
-    const metricTime = document.getElementById('metricTime');
-    const metricMemory = document.getElementById('metricMemory');
-
+    
     submitBtn.disabled = true;
     submitBtn.textContent = "Evaluating...";
-    resultOutput.textContent = "Sending code to backend queue...";
+    resultOutput.textContent = "Sending code to backend...";
     statusBadge.style.display = 'none';
-    metricTime.textContent = "-- ms";
-    metricMemory.textContent = "-- MB";
 
-    // 1. Fetch Firebase Auth Token dynamically
     let token = null;
     let currentUser = "Anonymous";
     
     if (window.firebaseAuth && window.firebaseAuth.currentUser) {
-        token = await window.firebaseAuth.currentUser.getIdToken();
-        currentUser = window.firebaseAuth.currentUser.email.split('@')[0];
+        // Force refresh the token so the backend gets the newly updated displayName immediately after registration
+        token = await window.firebaseAuth.currentUser.getIdToken(true);
+        currentUser = window.firebaseAuth.currentUser.displayName || window.firebaseAuth.currentUser.email.split('@')[0];
     }
 
-    // 2. Attach token to headers
     const headers = { 'Content-Type': 'application/json' };
-    if (token) {
-        headers['Authorization'] = `Bearer ${token}`;
-    }
+    if (token) headers['Authorization'] = `Bearer ${token}`;
 
     try {
         const response = await fetch(`${API_BASE}/submit`, {
@@ -107,12 +70,11 @@ async function submitCode() {
         });
 
         if (!response.ok) throw new Error(`Server error: ${response.status}`);
-
         const data = await response.json();
         pollStatus(data.id, problemId, language, currentUser);
 
     } catch (error) {
-        resultOutput.textContent = `Connection Error: ${error.message}\nEnsure the Rust server is running.`;
+        resultOutput.textContent = `Connection Error: ${error.message}`;
         submitBtn.disabled = false;
         submitBtn.textContent = "Run Evaluation";
     }

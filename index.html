@@ -39,17 +39,9 @@
         <h1>JudgyGuy OJ</h1>
         <p>Secure Sandbox & High-Performance Evaluation Environment</p>
     </header>
-<div class="auth-bar card">
-    <div id="loggedOutView">
-        <input type="email" id="authEmail" placeholder="Email" style="width: 180px; display: inline-block;">
-        <input type="password" id="authPassword" placeholder="Password" style="width: 180px; display: inline-block;">
-        <button onclick="handleLogin()" style="width: auto;">Login</button>
-        <button onclick="handleRegister()" style="width: auto; background-color: #475569;">Register</button>
-    </div>
-    <div id="loggedInView" style="display: none;">
-        <span>Welcome back, <strong id="userDisplayName"></strong>!</span>
-        <button onclick="handleLogout()" style="width: auto; background-color: #dc2626; margin-left: 1rem;">Logout</button>
-    </div>
+<div class="user-header card" style="display: flex; justify-content: space-between; align-items: center; padding: 1rem; margin-bottom: 1.5rem;">
+    <div>Logged in as: <strong id="userDisplayName" style="color: var(--accent);">Loading...</strong></div>
+    <button onclick="handleLogout()" style="width: auto; background-color: #dc2626; padding: 0.5rem 1rem;">Logout</button>
 </div>
     <div class="grid-layout">
         <!-- Left Column: Editor & Submission Form -->

@@ -233,3 +233,17 @@ button:disabled {
     margin-right: 0.5rem;
     padding: 0.5rem;
 }
+
+/* --- Dedicated Auth Page Styles --- */
+body.auth-page {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 100vh;
+}
+
+.auth-container {
+    width: 100%;
+    max-width: 400px;
+    padding: 2rem;
+}
