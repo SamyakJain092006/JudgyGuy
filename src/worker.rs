@@ -47,29 +47,24 @@ pub async fn process_job(job: Job, state: Arc<AppState>) {
         return;
     }
 
-    // --- DYNAMIC TEST CASE LOADER ---
-    struct TestCase {
-        input: String,
-        expected: String,
-    }
-
-    let test_cases = match job.request.problem_id.as_str() {
-        "problem_sum" => vec![
-            TestCase { input: "5 10\n".into(), expected: "15".into() },
-            TestCase { input: "100 200\n".into(), expected: "300".into() },
-        ],
-        "problem_mult" => vec![
-            TestCase { input: "4 5\n".into(), expected: "20".into() },
-            TestCase { input: "3 7\n".into(), expected: "21".into() },
-        ],
-        _ => vec![
-            TestCase { input: "1 2\n".into(), expected: "3".into() },
-        ],
+    // --- DYNAMIC PROBLEM & LIMIT LOOKUP ---
+    let problem = {
+        let problems = state.problems.read().await;
+        match problems.get(&job.request.problem_id) {
+            Some(p) => p.clone(),
+            None => {
+                update_verdict(&state, &job, Verdict::InternalError, Some("Problem not found".into())).await;
+                let _ = fs::remove_dir_all(&workspace).await;
+                return;
+            }
+        }
     };
 
     let mut handles = vec![];
+    let time_limit = problem.time_limit_ms;
+    let mem_limit_bytes = problem.memory_limit_mb * 1024 * 1024;
 
-    for (index, tc) in test_cases.into_iter().enumerate() {
+    for (index, tc) in problem.test_cases.into_iter().enumerate() {
         let exe_path = executable_path.clone();
         
         let handle = tokio::spawn(async move {
@@ -82,9 +77,8 @@ pub async fn process_job(job: Job, state: Arc<AppState>) {
 
             unsafe {
                 cmd.pre_exec(move || {
-                    // 512 MB Address Space limit (Virtual Memory)
-                    let mem_limit: rlim_t = 512 * 1024 * 1024; 
-                    let _ = setrlimit(Resource::RLIMIT_AS, mem_limit, mem_limit);
+                    // DYNAMIC PER-PROBLEM MEMORY LIMIT
+                    let _ = setrlimit(Resource::RLIMIT_AS, mem_limit_bytes, mem_limit_bytes);
                     let _ = setrlimit(Resource::RLIMIT_FSIZE, 0, 0);
                     let _ = setrlimit(Resource::RLIMIT_CORE, 0, 0);
                     Ok(())
@@ -96,7 +90,6 @@ pub async fn process_job(job: Job, state: Arc<AppState>) {
                 Err(e) => return (index, Verdict::InternalError, Some(e.to_string()), 0, 0),
             };
 
-            // Capture OS Process ID to poll memory from /proc
             let pid = child.id().unwrap_or(0);
             let status_path = format!("/proc/{}/status", pid);
 
@@ -105,12 +98,11 @@ pub async fn process_job(job: Job, state: Arc<AppState>) {
                 let _ = stdin.write_all(tc.input.as_bytes()).await;
             }
 
-            // Async background task to sample Peak Physical RAM (VmHWM)
             let mem_sampler = tokio::spawn(async move {
                 let mut peak_rss_kb = 0u64;
                 if pid == 0 { return 0; }
                 
-                for _ in 0..150 { // Poll up to 1.5s
+                for _ in 0..150 {
                     if let Ok(status) = tokio::fs::read_to_string(&status_path).await {
                         for line in status.lines() {
                             if line.starts_with("VmHWM:") || line.starts_with("VmRSS:") {
@@ -123,15 +115,16 @@ pub async fn process_job(job: Job, state: Arc<AppState>) {
                             }
                         }
                     } else {
-                        break; // Process finished and reaped
+                        break;
                     }
                     tokio::time::sleep(tokio::time::Duration::from_millis(10)).await;
                 }
                 peak_rss_kb
             });
 
+            // DYNAMIC PER-PROBLEM TIME LIMIT
             let run_result = tokio::time::timeout(
-                std::time::Duration::from_millis(1500),
+                std::time::Duration::from_millis(time_limit),
                 child.wait_with_output(),
             ).await;
 

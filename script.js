@@ -1,6 +1,9 @@
 const API_BASE = "http://localhost:3000";
 
+let loadedProblems = {};
+
 window.onload = function() {
+    fetchProblems();
     renderHistory();
     
     // Auth Guard: Redirect to auth.html if not logged in
@@ -173,4 +176,70 @@ function renderHistory() {
             <td>${item.memory || '-'}</td>
         </tr>
     `).join('');
+}
+
+async function fetchProblems() {
+    try {
+        const res = await fetch(`${API_BASE}/problems`);
+        const problems = await res.json();
+        
+        const select = document.getElementById('problemId');
+        select.innerHTML = '';
+        loadedProblems = {};
+
+        problems.forEach(p => {
+            loadedProblems[p.id] = p;
+            const option = document.createElement('option');
+            option.value = p.id;
+            option.textContent = p.title;
+            select.appendChild(option);
+        });
+
+        updateProblemDetails();
+    } catch (e) {
+        console.error("Failed to fetch problems:", e);
+    }
+}
+
+function updateProblemDetails() {
+    const selectedId = document.getElementById('problemId').value;
+    const p = loadedProblems[selectedId];
+    if (!p) return;
+
+    document.getElementById('probTitle').textContent = p.title;
+    document.getElementById('probDesc').textContent = p.description;
+    document.getElementById('probTime').textContent = `${p.time_limit_ms} ms`;
+    document.getElementById('probMem').textContent = `${p.memory_limit_mb} MB`;
+}
+
+async function submitNewProblem() {
+    const id = document.getElementById('newProbId').value;
+    const title = document.getElementById('newProbTitle').value;
+    const description = document.getElementById('newProbDesc').value;
+    const time_limit_ms = parseInt(document.getElementById('newProbTime').value);
+    const memory_limit_mb = parseInt(document.getElementById('newProbMem').value);
+    let test_cases = [];
+
+    try {
+        test_cases = JSON.parse(document.getElementById('newProbTestCases').value);
+    } catch (e) {
+        return alert("Invalid JSON in Test Cases field");
+    }
+
+    if (!id || !title) return alert("Fill all problem details");
+
+    try {
+        const res = await fetch(`${API_BASE}/problems`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ id, title, description, time_limit_ms, memory_limit_mb, test_cases })
+        });
+
+        if (!res.ok) throw new Error(await res.text());
+
+        alert("Problem uploaded successfully!");
+        fetchProblems(); // Refresh problem dropdown
+    } catch (e) {
+        alert(`Error uploading problem: ${e.message}`);
+    }
 }

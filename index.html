@@ -10,16 +10,16 @@
     import { getAuth, createUserWithEmailAndPassword, signInWithEmailAndPassword, signOut, onAuthStateChanged } 
     from "https://www.gstatic.com/firebasejs/10.8.1/firebase-auth.js";
 
-    // ⚠️ PASTE YOUR FIREBASE CONFIG OBJECT HERE:
+    // Your actual Firebase Config is preserved here!
     const firebaseConfig = {
-  apiKey: "AIzaSyA-84pxQgSx6Q9pVOt5bLSHhn4Qa9XUyI8",
-  authDomain: "judgyguy.firebaseapp.com",
-  projectId: "judgyguy",
-  storageBucket: "judgyguy.firebasestorage.app",
-  messagingSenderId: "447480581342",
-  appId: "1:447480581342:web:6a27d70762ca24426ec64f",
-  measurementId: "G-69CY0FC0M1"
-};
+      apiKey: "AIzaSyA-84pxQgSx6Q9pVOt5bLSHhn4Qa9XUyI8",
+      authDomain: "judgyguy.firebaseapp.com",
+      projectId: "judgyguy",
+      storageBucket: "judgyguy.firebasestorage.app",
+      messagingSenderId: "447480581342",
+      appId: "1:447480581342:web:6a27d70762ca24426ec64f",
+      measurementId: "G-69CY0FC0M1"
+    };
 
     const app = initializeApp(firebaseConfig);
     const auth = getAuth(app);
@@ -30,7 +30,7 @@
     window.fbSignIn = signInWithEmailAndPassword;
     window.fbSignOut = signOut;
     window.fbOnAuthStateChanged = onAuthStateChanged;
-</script>
+    </script>
 </head>
 <body>
 
@@ -39,10 +39,12 @@
         <h1>JudgyGuy OJ</h1>
         <p>Secure Sandbox & High-Performance Evaluation Environment</p>
     </header>
-<div class="user-header card" style="display: flex; justify-content: space-between; align-items: center; padding: 1rem; margin-bottom: 1.5rem;">
-    <div>Logged in as: <strong id="userDisplayName" style="color: var(--accent);">Loading...</strong></div>
-    <button onclick="handleLogout()" style="width: auto; background-color: #dc2626; padding: 0.5rem 1rem;">Logout</button>
-</div>
+
+    <div class="user-header card" style="display: flex; justify-content: space-between; align-items: center; padding: 1rem; margin-bottom: 1.5rem;">
+        <div>Logged in as: <strong id="userDisplayName" style="color: var(--accent);">Loading...</strong></div>
+        <button onclick="handleLogout()" style="width: auto; background-color: #dc2626; padding: 0.5rem 1rem;">Logout</button>
+    </div>
+
     <div class="grid-layout">
         <!-- Left Column: Editor & Submission Form -->
         <div>
@@ -51,10 +53,19 @@
                 
                 <div class="form-group">
                     <label for="problemId">Select Problem</label>
-                    <select id="problemId">
-                        <option value="problem_sum">Problem Sum (Adds two numbers)</option>
-                        <option value="problem_mult">Problem Multiplication (Multiplies two numbers)</option>
+                    <!-- UPDATED: Added onchange to fetch problem details dynamically -->
+                    <select id="problemId" onchange="updateProblemDetails()">
+                        <option value="">Loading problems...</option>
                     </select>
+                </div>
+
+                <!-- NEW: Dynamic Problem Meta Card -->
+                <div id="problemInfoBox" style="background: rgba(255,255,255,0.05); padding: 1rem; border-radius: 8px; margin-bottom: 1rem;">
+                    <h4 id="probTitle" style="margin: 0 0 0.5rem 0; color: var(--accent);">--</h4>
+                    <p id="probDesc" style="font-size: 0.9rem; color: var(--text-muted); margin-bottom: 0.5rem;">Loading...</p>
+                    <div style="font-size: 0.8rem; font-weight: bold;">
+                        ⏱️ Limit: <span id="probTime">--</span> | 💾 RAM: <span id="probMem">--</span>
+                    </div>
                 </div>
 
                 <div class="form-group">
@@ -99,7 +110,8 @@ int main() {
                     </div>
                     <div class="metric-card">
                         <span>Memory Status</span>
-                        <strong id="metricMemory">Normal</strong>
+                        <!-- UPDATED: Default state changed to -- MB -->
+                        <strong id="metricMemory">-- MB</strong>
                     </div>
                 </div>
 
@@ -107,6 +119,32 @@ int main() {
                 <div class="results-box" id="resultOutput">Awaiting submission...</div>
             </div>
         </div>
+    </div>
+
+    <!-- NEW: Admin Problem Creator Card -->
+    <div class="card" style="margin-bottom: 1.5rem;">
+        <h3>➕ Create New Problem (Admin)</h3>
+        
+        <div style="display: flex; gap: 1rem;">
+            <div class="form-group" style="flex: 1;"><label>Problem ID (Slug)</label><input type="text" id="newProbId" placeholder="e.g., problem_power"></div>
+            <div class="form-group" style="flex: 1;"><label>Title</label><input type="text" id="newProbTitle" placeholder="e.g., Power Calculation"></div>
+        </div>
+        
+        <div class="form-group"><label>Description</label><textarea id="newProbDesc" rows="2" placeholder="Given base and exponent, print the result..."></textarea></div>
+        
+        <div style="display: flex; gap: 1rem;">
+            <div class="form-group" style="flex: 1;"><label>Time Limit (ms)</label><input type="number" id="newProbTime" value="1000"></div>
+            <div class="form-group" style="flex: 1;"><label>Memory Limit (MB)</label><input type="number" id="newProbMem" value="256"></div>
+        </div>
+
+        <div class="form-group">
+            <label>Test Cases (JSON Format)</label>
+            <textarea id="newProbTestCases" rows="5" style="font-family: monospace;">[
+  { "input": "2 3\n", "expected": "8" },
+  { "input": "5 2\n", "expected": "25" }
+]</textarea>
+        </div>
+        <button onclick="submitNewProblem()" style="background-color: #16a34a;">Upload Problem</button>
     </div>
 
     <!-- Full-Width Bottom Row: History Table -->

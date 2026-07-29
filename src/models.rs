@@ -1,6 +1,34 @@
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+
+#[derive(Debug, Serialize, Deserialize, Clone)]
+pub struct TestCase {
+    pub input: String,
+    pub expected: String,
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone)]
+pub struct Problem {
+    pub id: String,
+    pub title: String,
+    pub description: String,
+    pub time_limit_ms: u64,
+    pub memory_limit_mb: u64,
+    pub test_cases: Vec<TestCase>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct CreateProblemRequest {
+    pub id: String,
+    pub title: String,
+    pub description: String,
+    pub time_limit_ms: u64,
+    pub memory_limit_mb: u64,
+    pub test_cases: Vec<TestCase>,
+}
+
+
 #[derive(Debug, Deserialize, Clone)]
 pub struct SubmissionRequest {
     pub language: String,

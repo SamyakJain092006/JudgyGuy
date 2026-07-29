@@ -10,6 +10,7 @@ use serde::Deserialize;
 
 use crate::models::{SubmissionRequest, SubmissionResult, Verdict};
 use crate::state::{AppState, Job};
+use crate::models::{Problem, CreateProblemRequest};
 
 #[derive(Debug, Deserialize)]
 pub struct FirebaseClaims {
@@ -18,6 +19,8 @@ pub struct FirebaseClaims {
 }
 
 // Decodes the Firebase JWT token sent from the browser
+
+
 fn extract_user(headers: &HeaderMap) -> String {
     if let Some(auth_header) = headers.get("authorization") {
         if let Ok(auth_str) = auth_header.to_str() {
@@ -49,6 +52,39 @@ fn extract_user(headers: &HeaderMap) -> String {
         }
     }
     "Anonymous".to_string()
+}
+
+// GET /problems - List all available problems with their descriptions & limits
+pub async fn get_problems(
+    State(state): State<Arc<AppState>>,
+) -> Json<Vec<Problem>> {
+    let problems = state.problems.read().await;
+    let list: Vec<Problem> = problems.values().cloned().collect();
+    Json(list)
+}
+
+// POST /problems - Upload a new problem with custom test cases & limits
+pub async fn create_problem(
+    State(state): State<Arc<AppState>>,
+    Json(payload): Json<CreateProblemRequest>,
+) -> Result<Json<Problem>, (StatusCode, String)> {
+    let mut problems = state.problems.write().await;
+
+    if problems.contains_key(&payload.id) {
+        return Err((StatusCode::BAD_REQUEST, "Problem ID already exists".into()));
+    }
+
+    let problem = Problem {
+        id: payload.id.clone(),
+        title: payload.title,
+        description: payload.description,
+        time_limit_ms: payload.time_limit_ms,
+        memory_limit_mb: payload.memory_limit_mb,
+        test_cases: payload.test_cases,
+    };
+
+    problems.insert(payload.id, problem.clone());
+    Ok(Json(problem))
 }
 pub async fn submit_code(
     State(state): State<Arc<AppState>>,
