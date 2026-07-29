@@ -1,0 +1,108 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>JudgyGuy - Advanced Online Judge</title>
+    <link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<div class="main-container">
+    <header>
+        <h1>JudgyGuy OJ</h1>
+        <p>Secure Sandbox & High-Performance Evaluation Environment</p>
+    </header>
+
+    <div class="grid-layout">
+        <!-- Left Column: Editor & Submission Form -->
+        <div>
+            <div class="card">
+                <h3>Submit Solution</h3>
+                
+                <div class="form-group">
+                    <label for="problemId">Select Problem</label>
+                    <select id="problemId">
+                        <option value="problem_sum">Problem Sum (Adds two numbers)</option>
+                        <option value="problem_mult">Problem Multiplication (Multiplies two numbers)</option>
+                    </select>
+                </div>
+
+                <div class="form-group">
+                    <label for="language">Programming Language</label>
+                    <select id="language">
+                        <option value="cpp">C++ 17</option>
+                    </select>
+                </div>
+
+                <div class="form-group">
+                    <label for="codeFile">Upload Source Code File (Optional)</label>
+                    <input type="file" id="codeFile" accept=".cpp,.cc,.c,.txt" onchange="handleFileUpload(event)">
+                </div>
+
+                <div class="form-group">
+                    <label for="sourceCode">Write Code</label>
+                    <textarea id="sourceCode">#include <iostream>
+using namespace std;
+
+int main() {
+    int a, b;
+    cin >> a >> b;
+    cout << a * b << endl;
+    return 0;
+}</textarea>
+                </div>
+
+                <button id="submitBtn" onclick="submitCode()">Run Evaluation</button>
+            </div>
+        </div>
+
+        <!-- Right Column: Live Results -->
+        <div>
+            <div class="card">
+                <h3>Evaluation Results</h3>
+                <div id="statusBadge" class="status-badge" style="display: none;"></div>
+                
+                <div class="metrics-grid">
+                    <div class="metric-card">
+                        <span>Execution Time</span>
+                        <strong id="metricTime">-- ms</strong>
+                    </div>
+                    <div class="metric-card">
+                        <span>Memory Status</span>
+                        <strong id="metricMemory">Normal</strong>
+                    </div>
+                </div>
+
+                <label>Logs & Error Messages</label>
+                <div class="results-box" id="resultOutput">Awaiting submission...</div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Full-Width Bottom Row: History Table -->
+    <div class="card" style="overflow-x: auto;">
+        <h3>Previous Attempts</h3>
+        <table class="history-table">
+            <thead>
+                <tr>
+                    <th>#ID</th>
+                    <th>When</th>
+                    <th>Who</th>
+                    <th>Problem</th>
+                    <th>Lang</th>
+                    <th>Verdict</th>
+                    <th>Time</th>
+                    <th>Memory</th>
+                </tr>
+            </thead>
+            <tbody id="historyList">
+                <!-- Rows injected by JavaScript -->
+            </tbody>
+        </table>
+    </div>
+</div>
+
+<script src="script.js"></script>
+</body>
+</html>
