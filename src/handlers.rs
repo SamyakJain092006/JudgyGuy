@@ -1,22 +1,23 @@
 use axum::{
-    extract::{State, Path},
-    http::{StatusCode, HeaderMap},
+    extract::{State, Path}, // Path is used to read URL variables
+    http::{StatusCode, HeaderMap}, // HeaderMap is used for reading HTTP Headers
     Json,
 };
 use std::sync::Arc;
 use uuid::Uuid;
-use jsonwebtoken::{decode, DecodingKey, Validation, Algorithm};
+use jsonwebtoken::{decode, DecodingKey, Validation, Algorithm}; // used to decode FireBase Authentication tokens
 use serde::Deserialize;
-use serde_json::{json, Value};
-use sqlx::Row; // NEW: Required to pull values out of dynamic database rows
+use serde_json::{json, Value}; // Used to create dynamic json responses
+use sqlx::Row; // Used to read individual columns out of database query results
 use crate::models::{SubmissionRequest, SubmissionResult, Verdict};
 use crate::state::{AppState, Job};
 use crate::models::{Problem, CreateProblemRequest, TestCase};
 
+// Takes in the JWT from Firebase and convet it into Rust Struct by Deserialize macro
 #[derive(Debug, Deserialize)]
 pub struct FirebaseClaims {
     pub email: Option<String>,
-    pub name: Option<String>, // Added to capture the custom username
+    pub name: Option<String>,
 }
 
 // Decodes the Firebase JWT token sent from the browser
@@ -36,7 +37,8 @@ fn is_admin(headers: &HeaderMap) -> bool {
                     &validation,
                 ) {
                     if let Some(email) = token_data.claims.email {
-                        // STRICT ADMIN CHECK
+                        // STRICT ADMIN CHECK ->
+                        // Can be later used to check for multiple admins by iterating over a vector storing the email address of all the admins
                         return email.to_lowercase() == "samyakjain092006@gmail.com";
                     }
                 }
@@ -62,7 +64,7 @@ fn extract_user(headers: &HeaderMap) -> String {
                     &DecodingKey::from_secret(&[]),
                     &validation,
                 ) {
-                    // 1. Try to use the custom username first
+                    // 1. If custom username has been given:
                     if let Some(name) = token_data.claims.name {
                         if !name.trim().is_empty() {
                             return name;
@@ -76,29 +78,12 @@ fn extract_user(headers: &HeaderMap) -> String {
             }
         }
     }
-    "Anonymous".to_string()
+    "Anonymous".to_string() // Defaults back to this if nothing is possible
 }
 
-// GET /problems - List all available problems with their descriptions & limits
-pub async fn get_problems(State(state): State<Arc<AppState>>) -> Json<Vec<Problem>> {
-    let rows = sqlx::query("SELECT * FROM problems").fetch_all(&state.db_pool).await.unwrap_or_default();
-    let mut problems = Vec::new();
-    
-    for row in rows {
-        let tc_str: String = row.get("test_cases");
-        let test_cases: Vec<TestCase> = serde_json::from_str(&tc_str).unwrap_or_default();
-        problems.push(Problem {
-            id: row.get("id"),
-            title: row.get("title"),
-            description: row.get("description"),
-            time_limit_ms: row.get::<i64, _>("time_limit_ms") as u64,
-            memory_limit_mb: row.get::<i64, _>("memory_limit_mb") as u64,
-            test_cases,
-        });
-    }
-    Json(problems)
-}
+// Problem Management has been done using the CRUD Infrastructure:
 
+// Used to create problems and add it in the problem list
 pub async fn create_problem(
     headers: HeaderMap,
     State(state): State<Arc<AppState>>,
@@ -121,6 +106,27 @@ pub async fn create_problem(
     }))
 }
 
+// get_problems used to read problems fromt the database to be shown on the frontend index.html page
+pub async fn get_problems(State(state): State<Arc<AppState>>) -> Json<Vec<Problem>> {
+    let rows = sqlx::query("SELECT * FROM problems").fetch_all(&state.db_pool).await.unwrap_or_default();
+    let mut problems = Vec::new();
+    
+    for row in rows {
+        let tc_str: String = row.get("test_cases");
+        let test_cases: Vec<TestCase> = serde_json::from_str(&tc_str).unwrap_or_default();
+        problems.push(Problem {
+            id: row.get("id"),
+            title: row.get("title"),
+            description: row.get("description"),
+            time_limit_ms: row.get::<i64, _>("time_limit_ms") as u64,
+            memory_limit_mb: row.get::<i64, _>("memory_limit_mb") as u64,
+            test_cases,
+        });
+    }
+    Json(problems)
+}
+
+// update_problem gives the ability to update details about any specific problem
 pub async fn update_problem(
     headers: HeaderMap,
     State(state): State<Arc<AppState>>,
@@ -144,7 +150,7 @@ pub async fn update_problem(
     }))
 }
 
-
+// delete_problem allows to delete any specific problem from the problem list
 pub async fn delete_problem(
     headers: HeaderMap,
     State(state): State<Arc<AppState>>,
@@ -158,11 +164,12 @@ pub async fn delete_problem(
     else { Err((StatusCode::NOT_FOUND, "Problem not found".into())) }
 }
 
+// This is the code which enables the submit functionality:
 pub async fn submit_code(
     State(state): State<Arc<AppState>>,
     Json(payload): Json<SubmissionRequest>,
 ) -> Result<Json<Value>, StatusCode> {
-    let job_id = Uuid::new_v4();
+    let job_id = Uuid::new_v4(); // A new UUID is generated and assigned to track the job.
     let job_id_str = job_id.to_string();
 
     // 1. Immediately log the submission to SQLite as 'Pending'
@@ -201,7 +208,7 @@ pub async fn submit_code(
     })))
 }
 
-
+// Used to access the result of the submissions
 pub async fn get_result(
     State(state): State<Arc<AppState>>,
     Path(id): Path<Uuid>,
@@ -221,9 +228,9 @@ pub async fn get_result(
             let response = json!({
                 "id": job_id_str,
                 "verdict": row.get::<String, _>("verdict"),
-                "timeMs": row.get::<Option<i64>, _>("time_ms"),       // CHANGED to timeMs
-                "memoryKb": row.get::<Option<i64>, _>("memory_kb"),   // CHANGED to memoryKb
-                "failedTest": row.get::<Option<i64>, _>("failed_test"), // CHANGED to failedTest
+                "timeMs": row.get::<Option<i64>, _>("time_ms"),
+                "memoryKb": row.get::<Option<i64>, _>("memory_kb"),
+                "failedTest": row.get::<Option<i64>, _>("failed_test"),
                 "message": row.get::<Option<String>, _>("message"),
             });
             Ok(Json(response))
