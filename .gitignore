@@ -1,2 +1,8 @@
 /target
-**/*.rs.bk
+*.rs.bk
+
+# SQLite Database files
+judge_data.db*
+*.db
+*.db-wal
+*.db-shm
