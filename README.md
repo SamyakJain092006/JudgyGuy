@@ -27,6 +27,29 @@ flowchart TD
 
 ---
 
+## 📂 Directory Structure
+
+```text
+JudgyGuy/
+├── src/                   # Rust backend source code
+│   ├── main.rs            # Application entry point & Axum router
+│   ├── handlers.rs        # API route handlers & request logic
+│   ├── worker.rs          # Background job queue & execution logic
+│   ├── state.rs           # Shared application state (DB pools, etc.)
+│   └── models.rs          # Data structures and database schemas
+├── index.html             # Frontend: Main submission interface
+├── admin.html             # Frontend: Admin dashboard
+├── auth.html              # Frontend: Authentication page
+├── style.css              # Frontend styling
+├── script.js              # Frontend logic
+├── Cargo.toml             # Rust dependencies and project metadata
+├── Cargo.lock             # Locked dependency versions
+├── .gitignore             # Git ignore rules (excludes DB and target/)
+└── README.md              # Project documentation
+```
+
+---
+
 ## ✨ Key Features
 
 * **Asynchronous Job Pipeline:** Powered by Rust's `tokio` runtime and `axum` web framework, utilizing concurrency semaphores to regulate system load.
@@ -128,9 +151,9 @@ JudgyGuy includes automated Python stress test suites using `aiohttp` to measure
 
 | Failure Mode Test | Script | Expected Verdict | Concurrency | Total Time (s) | Pass Rate (%) |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| **Time Limit** | `test_tle.py` | `TimeLimitExceeded` | 15 active reqs | *[Insert Time]* | 100% |
-| **Memory Limit** | `test_mle.py` | `MemoryLimitExceeded` | 15 active reqs | *[Insert Time]* | 100% |
-| **Runtime Crash** | `test_re.py` | `RuntimeError` | 15 active reqs | *[Insert Time]* | 100% |
+| **Time Limit** | `test_tle.py` | `TimeLimitExceeded` | 5 active reqs | *360s* | --% |
+| **Memory Limit** | `test_mle.py` | `MemoryLimitExceeded` | 5 active reqs | *58s* | 99% |
+| **Runtime Crash** | `test_re.py` | `RuntimeError` | 5 active reqs | *80s* | 99% |
 
 To run a stress test suite locally:
 ```bash
